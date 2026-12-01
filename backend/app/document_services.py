@@ -603,7 +603,7 @@ def purchase_request_pdf_bytes(request: Any) -> bytes:
     story.append(
         _pdf_table(document, metadata, [28 * mm, 55 * mm, 35 * mm, 60 * mm], cell, label_style=label, metadata=True)
     )
-    rows = [["No", "Product", "Description", "Requested", "Approved", "Status", "Review Reason", "PO"]]
+    rows = [["No", "Product", "Description", "Requested", "Approved", "Status", "Review Reason", "PO / Supplier"]]
     for item in request.items:
         requested = f"{format_document_quantity(item.quantity, item.unit)} {item.unit}"
         approved = (
@@ -621,7 +621,8 @@ def purchase_request_pdf_bytes(request: Any) -> bytes:
                 approved,
                 str(item_status).replace("_", " ").title(),
                 item.review_reason or "-",
-                item.purchase_order_number or "-",
+                "\n".join(filter(None, [item.purchase_order_number,
+                                       getattr(item, "supplier_name", None)])) or "-",
             ]
         )
     story.extend(

@@ -30,6 +30,7 @@ class _MasterDataFormDialogState extends State<MasterDataFormDialog> {
   List<LookupOption> _users = [];
   String? _customerCode;
   String? _supplierCode;
+  final Set<String> _supplierCodes = {};
   String? _plantCode;
   final Set<String> _picUserIds = {};
   String? _headUserId;
@@ -64,6 +65,9 @@ class _MasterDataFormDialogState extends State<MasterDataFormDialog> {
     _isSupplier = data['is_supplier'] == true;
     _customerCode = data['customer_code']?.toString();
     _supplierCode = data['supplier_code']?.toString();
+    _supplierCodes.addAll(
+      (data['supplier_codes'] as List? ?? [_supplierCode]).whereType<String>(),
+    );
     _plantCode = data['plant_code']?.toString();
     _picUserIds.addAll(
       (data['pic_user_ids'] as List? ?? const []).map(
@@ -114,9 +118,21 @@ class _MasterDataFormDialogState extends State<MasterDataFormDialog> {
         final customerResponse = await widget.api.getJson(
           '/master-data/corporations?customer_only=true&size=100',
         );
-        final supplierResponse = await widget.api.getJson(
-          '/master-data/corporations?supplier_only=true&size=100',
-        );
+        final supplierItems = <dynamic>[];
+        var supplierPage = 1;
+        while (true) {
+          final response = await widget.api.getJson(
+            '/master-data/corporations?supplier_only=true&size=100&page=$supplierPage',
+          );
+          final items = response['items'] as List;
+          supplierItems.addAll(items);
+          if (items.isEmpty ||
+              supplierItems.length >=
+                  (response['total'] as num? ?? supplierItems.length)) {
+            break;
+          }
+          supplierPage++;
+        }
         _customers = (customerResponse['items'] as List)
             .map(
               (item) => LookupOption(
@@ -125,7 +141,7 @@ class _MasterDataFormDialogState extends State<MasterDataFormDialog> {
               ),
             )
             .toList();
-        _suppliers = (supplierResponse['items'] as List)
+        _suppliers = supplierItems
             .map(
               (item) => LookupOption(
                 code: item['code'] as String,
@@ -239,6 +255,7 @@ class _MasterDataFormDialogState extends State<MasterDataFormDialog> {
     MasterDataType.product => {
       'customer_code': _customerCode,
       'supplier_code': _supplierCode,
+      'supplier_codes': _supplierCodes.toList(),
       'supply_source': _productSupplySource,
       'part_name': field('part_name').text.trim(),
       'part_no': field('part_no').text.trim(),
@@ -442,6 +459,7 @@ class _MasterDataFormDialogState extends State<MasterDataFormDialog> {
             _productSupplySource = value ?? 'external_supplier';
             if (_productSupplySource == 'manufactured_internally') {
               _supplierCode = null;
+              _supplierCodes.clear();
             }
           }),
         ),
@@ -454,16 +472,56 @@ class _MasterDataFormDialogState extends State<MasterDataFormDialog> {
           onChanged: (value) => setState(() => _customerCode = value),
           validator: (value) => value == null ? 'Required' : null,
         ),
-        if (_productSupplySource == 'external_supplier')
+        if (_productSupplySource == 'external_supplier') ...[
           SearchableSelectField<String>(
-            value: _suppliers.any((item) => item.code == _supplierCode)
-                ? _supplierCode
-                : null,
-            labelText: 'Supplier Code *',
-            options: _suppliers.map(_lookupOption).toList(),
-            onChanged: (value) => setState(() => _supplierCode = value),
-            validator: (value) => value == null ? 'Required' : null,
+            key: ValueKey('add-supplier-${_supplierCodes.join(',')}'),
+            value: null,
+            labelText: 'Add Supplier',
+            searchHint: 'Search supplier code or name',
+            options: _suppliers
+                .where((s) => !_supplierCodes.contains(s.code))
+                .map(_lookupOption)
+                .toList(),
+            onChanged: (value) => setState(() {
+              if (value != null) {
+                _supplierCodes.add(value);
+                if (_supplierCodes.length == 1) _supplierCode = value;
+              }
+            }),
           ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: _supplierCodes.map((code) {
+              final matches = _suppliers.where((s) => s.code == code);
+              final name = matches.isEmpty
+                  ? code
+                  : '$code — ${matches.first.name}';
+              return InputChip(
+                label: Text(
+                  '$name${code == _supplierCode ? ' (Primary)' : ''}',
+                ),
+                onDeleted: () => setState(() {
+                  _supplierCodes.remove(code);
+                  if (_supplierCode == code) _supplierCode = null;
+                }),
+              );
+            }).toList(),
+          ),
+          SearchableSelectField<String>(
+            value: _supplierCode,
+            labelText: 'Primary Supplier *',
+            options: _suppliers
+                .where((s) => _supplierCodes.contains(s.code))
+                .map(_lookupOption)
+                .toList(),
+            onChanged: (value) => setState(() => _supplierCode = value),
+            validator: (value) =>
+                value == null || !_supplierCodes.contains(value)
+                ? 'Select a primary supplier from the added suppliers'
+                : null,
+          ),
+        ],
         if (_productSupplySource == 'manufactured_internally')
           const Text(
             'Produk ini masuk stok melalui Production → QC → Finish Good, bukan Receiving.',

@@ -31,6 +31,7 @@ class _PurchaseOrderFormDialogState extends State<PurchaseOrderFormDialog> {
   List<Map<String, dynamic>> _suppliers = [];
   List<Map<String, dynamic>> _plants = [];
   List<Map<String, dynamic>> _products = [];
+  bool _productsLoaded = false;
   List<Map<String, dynamic>> _salesOrders = [];
   List<Map<String, dynamic>> _soCandidates = [];
   String? _supplierCode;
@@ -126,11 +127,27 @@ class _PurchaseOrderFormDialogState extends State<PurchaseOrderFormDialog> {
   }
 
   Future<void> _loadProducts(String supplierCode) async {
-    final response = await widget.api.getJson(
-      '/master-data/products?size=100&supplier_code=${Uri.encodeQueryComponent(supplierCode)}',
-    );
-    _products = List<Map<String, dynamic>>.from(response['items'] as List);
-    if (mounted) setState(() {});
+    _productsLoaded = false;
+    final products = <Map<String, dynamic>>[];
+    var page = 1;
+    while (true) {
+      final response = await widget.api.getJson(
+        '/master-data/products?size=100&page=$page&supplier_code=${Uri.encodeQueryComponent(supplierCode)}',
+      );
+      final batch = List<Map<String, dynamic>>.from(response['items'] as List);
+      products.addAll(batch);
+      if (batch.isEmpty ||
+          products.length >= (response['total'] as num? ?? products.length)) {
+        break;
+      }
+      page++;
+    }
+    if (mounted && _supplierCode == supplierCode) {
+      setState(() {
+        _products = products;
+        _productsLoaded = true;
+      });
+    }
   }
 
   Future<void> _changeSupplier(String? code) async {
@@ -138,12 +155,7 @@ class _PurchaseOrderFormDialogState extends State<PurchaseOrderFormDialog> {
     setState(() {
       _supplierCode = code;
       _products = [];
-      for (final item in _items) {
-        item.productCode = null;
-        item.salesOrderItemId = null;
-        item.candidateKey = null;
-        item.quantity.clear();
-      }
+      _productsLoaded = false;
     });
     try {
       await _loadProducts(code);
@@ -197,7 +209,34 @@ class _PurchaseOrderFormDialogState extends State<PurchaseOrderFormDialog> {
       ? _soCandidates
             .where((candidate) => candidate['is_output'] == true)
             .toList()
-      : _soCandidates;
+      : _soCandidates
+            .where(
+              (candidate) =>
+                  _products.any(
+                    (p) => p['code'] == candidate['product_code'],
+                  ) ||
+                  (widget.order?.status == 'approved' &&
+                      widget.order?.supplierCode == _supplierCode &&
+                      widget.order!.items.any(
+                        (i) => i.productCode == candidate['product_code'],
+                      )),
+            )
+            .toList();
+
+  bool _supplierCompatible(_OrderItemDraft item) {
+    if (_orderKind == 'subcontract') return true;
+    if (!_productsLoaded) return false;
+    if (_products.any((p) => p['code'] == item.productCode)) return true;
+    return widget.order?.status == 'approved' &&
+        widget.order?.supplierCode == _supplierCode &&
+        widget.order!.items.any(
+          (original) =>
+              original.id == item.id &&
+              original.productCode == item.productCode &&
+              (double.tryParse(item.quantity.text) ?? double.infinity) <=
+                  original.quantityGrams,
+        );
+  }
 
   String _candidateKey(Map<String, dynamic> candidate) =>
       '${candidate['sales_order_item_id']}|${candidate['product_code']}';
@@ -243,6 +282,13 @@ class _PurchaseOrderFormDialogState extends State<PurchaseOrderFormDialog> {
       return;
     }
     final productCodes = _items.map((item) => item.productCode).toList();
+    if (_items.any((item) => !_supplierCompatible(item))) {
+      setState(
+        () => _error =
+            'Some products are not available from this supplier. Update the marked items before saving.',
+      );
+      return;
+    }
     if (productCodes.any((code) => code == null) ||
         (_purchasePurpose == 'sales_order' &&
             _items.any((item) => item.salesOrderItemId == null))) {
@@ -566,6 +612,7 @@ class _PurchaseOrderFormDialogState extends State<PurchaseOrderFormDialog> {
                         )
                         .toList(),
                     onChanged: _changeSupplier,
+                    enabled: widget.order?.status != 'approved' && !_saving,
                     validator: (value) =>
                         value == null ? 'Supplier is required' : null,
                   ),
@@ -739,6 +786,23 @@ class _PurchaseOrderFormDialogState extends State<PurchaseOrderFormDialog> {
 
   Widget _itemCard(int index, _OrderItemDraft item) {
     final candidates = _candidatesForItem();
+    if (item.candidateKey != null &&
+        !candidates.any((c) => _candidateKey(c) == item.candidateKey)) {
+      candidates.addAll(
+        _soCandidates.where((c) => _candidateKey(c) == item.candidateKey),
+      );
+    }
+    final productOptions = [..._products];
+    if (item.productCode != null &&
+        !productOptions.any((p) => p['code'] == item.productCode)) {
+      final old = widget.order?.items.where((p) => p.id == item.id);
+      productOptions.add({
+        'code': item.productCode,
+        'part_name': old != null && old.isNotEmpty
+            ? old.first.partName
+            : item.productCode,
+      });
+    }
     return Card(
       key: ObjectKey(item),
       margin: const EdgeInsets.only(bottom: 12),
@@ -746,6 +810,13 @@ class _PurchaseOrderFormDialogState extends State<PurchaseOrderFormDialog> {
         padding: const EdgeInsets.all(16),
         child: Column(
           children: [
+            if (item.productCode != null &&
+                _productsLoaded &&
+                !_supplierCompatible(item))
+              Text(
+                'Product ${item.productCode} is not available from the selected supplier.',
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
             Row(
               children: [
                 Expanded(
@@ -819,7 +890,7 @@ class _PurchaseOrderFormDialogState extends State<PurchaseOrderFormDialog> {
                       value: item.productCode,
                       labelText: 'Product *',
                       searchHint: 'Search product',
-                      options: _products
+                      options: productOptions
                           .map(
                             (product) => SearchableSelectOption(
                               value: product['code'].toString(),

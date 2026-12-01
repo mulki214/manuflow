@@ -7,7 +7,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.models import DailyReceivingSequence, ReceivingStatus
+from app.models import DailyReceivingSequence, ProductSupplySource, ReceivingStatus
 
 GRAMS = Decimal("0.001")
 
@@ -50,3 +50,16 @@ def apply_stock_delta(current_product: Decimal, current_lot: Decimal, delta: Dec
 def ensure_receiving_posted(current_status: ReceivingStatus) -> None:
     if current_status != ReceivingStatus.posted:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Receiving has already been reversed")
+
+
+def so_material_supplier_matches(
+    supply_source: ProductSupplySource,
+    product_supplier_code: str | None | list[str],
+    selected_supplier_code: str,
+) -> bool:
+    """SO materials from any source may be received; enforce vendor only when configured as external."""
+    return (
+        supply_source != ProductSupplySource.external_supplier
+        or (selected_supplier_code in product_supplier_code if isinstance(product_supplier_code, list)
+            else product_supplier_code == selected_supplier_code)
+    )

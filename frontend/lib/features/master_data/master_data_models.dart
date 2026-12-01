@@ -21,6 +21,19 @@ class MasterDataRecord {
 
   String get code => data['code']?.toString() ?? '';
 
+  String get supplierSummary {
+    final suppliers = (data['suppliers'] as List? ?? const []).where(
+      (s) => s['is_active'] == true,
+    );
+    if (suppliers.isEmpty) return value('supplier_name');
+    return suppliers
+        .map(
+          (s) =>
+              '${s['supplier_code']} — ${s['supplier_name']}${s['is_primary'] == true ? ' (Primary)' : ''}',
+        )
+        .join(', ');
+  }
+
   String get name => switch (type) {
     MasterDataType.product => data['part_name']?.toString() ?? '',
     MasterDataType.transportation => data['vehicle_number']?.toString() ?? '',
@@ -34,7 +47,7 @@ class MasterDataRecord {
     MasterDataType.product =>
       value('supply_source') == 'manufactured_internally'
           ? '${value('customer_name')} • Manufactured internally'
-          : '${value('customer_name')} • ${value('supplier_name')}',
+          : '${value('customer_name')} • $supplierSummary',
     MasterDataType.machine =>
       '${value('machine_type')} • ${value('plant_name')}',
     MasterDataType.plant => data['full_address']?.toString() ?? '',

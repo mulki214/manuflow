@@ -14,6 +14,7 @@ from app.inventory_services import (
     ensure_receiving_posted,
     generate_receipt_number,
     grams,
+    so_material_supplier_matches,
 )
 from app.models import (
     AccessLevel,
@@ -51,6 +52,7 @@ from app.operational_services import (
     require_whole_quantity,
     to_inventory_quantity,
 )
+from app.product_supplier_services import supplier_allowed, supplier_filter
 from app.schemas import (
     InventoryMovementResponse,
     PaginatedInventoryMovements,
@@ -290,8 +292,10 @@ async def list_receiving_source_items(
             .where(
                 SalesOrder.status == SalesOrderStatus.approved,
                 SalesOrderMaterialAllocation.required_quantity > SalesOrderMaterialAllocation.received_quantity,
-                Product.supplier_code == source_code,
-                Product.supply_source == ProductSupplySource.external_supplier,
+                or_(
+                    Product.supply_source != ProductSupplySource.external_supplier,
+                    supplier_filter(source_code),
+                ),
             )
         )
         if customer_code:
@@ -304,8 +308,10 @@ async def list_receiving_source_items(
                     SalesOrder.status == SalesOrderStatus.approved,
                     SalesOrderMaterialAllocation.required_quantity > SalesOrderMaterialAllocation.received_quantity,
                     SalesOrder.customer_code == customer_code,
-                    Product.supplier_code == source_code,
-                    Product.supply_source == ProductSupplySource.external_supplier,
+                    or_(
+                        Product.supply_source != ProductSupplySource.external_supplier,
+                        supplier_filter(source_code),
+                    ),
                 )
             )
         for allocation, _item, order, product in rows.all():
@@ -340,8 +346,6 @@ async def list_receiving_source_items(
                 PurchaseOrder.order_kind == PurchaseOrderKind.purchase,
                 PurchaseOrderItem.quantity_grams > PurchaseOrderItem.received_quantity,
                 po_source_filter,
-                Product.supplier_code == PurchaseOrder.supplier_code,
-                Product.supply_source == ProductSupplySource.external_supplier,
             )
         )
         for item, order in rows.all():
@@ -463,8 +467,11 @@ async def create_receiving(
         material_allocation, sales_item, sales_order, document_product = row
         if (
             sales_order.status != SalesOrderStatus.approved
-            or document_product.supply_source != ProductSupplySource.external_supplier
-            or document_product.supplier_code != corporation.code
+            or not so_material_supplier_matches(
+                document_product.supply_source,
+                [corporation.code] if await supplier_allowed(db, document_product.code, corporation.code) else [],
+                corporation.code,
+            )
             or (data.customer_code and sales_order.customer_code != data.customer_code)
         ):
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Sales Order is not available")
@@ -492,8 +499,6 @@ async def create_receiving(
             or purchase_order.order_kind != PurchaseOrderKind.purchase
             or (data.document_type == "purchase_order" and purchase_order.supplier_code != corporation.code)
             or (data.document_type != "purchase_order" and document_product.customer_code != corporation.code)
-            or document_product.supplier_code != purchase_order.supplier_code
-            or document_product.supply_source != ProductSupplySource.external_supplier
         ):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Purchase Order is not available"

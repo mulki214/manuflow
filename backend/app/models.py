@@ -737,6 +737,25 @@ class PurchaseRequest(Base):
     )
 
 
+class ProductSupplier(Base):
+    __tablename__ = "product_suppliers"
+
+    product_code: Mapped[str] = mapped_column(ForeignKey("products.code", ondelete="CASCADE"), primary_key=True)
+    supplier_code: Mapped[str] = mapped_column(ForeignKey("corporations.code", ondelete="RESTRICT"), primary_key=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class ProductSupplierChange(Base):
+    __tablename__ = "product_supplier_changes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    product_code: Mapped[str] = mapped_column(String(15), nullable=False, index=True)
+    changed_by: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    before_snapshot: Mapped[dict] = mapped_column(JSON, nullable=False)
+    after_snapshot: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class PurchaseRequestItem(Base):
     __tablename__ = "purchase_request_items"
     __table_args__ = (UniqueConstraint("request_number", "line_number", name="uq_purchase_request_item_line"),)
@@ -768,6 +787,8 @@ class PurchaseRequestItem(Base):
         index=True,
     )
     approved_quantity: Mapped[Decimal | None] = mapped_column(Numeric(14, 3), nullable=True)
+    supplier_code: Mapped[str | None] = mapped_column(ForeignKey("corporations.code", ondelete="RESTRICT"))
+    supplier_name: Mapped[str | None] = mapped_column(String(200))
     review_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     reviewed_by: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -1,5 +1,6 @@
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
@@ -240,10 +241,33 @@ class ProductBase(BaseModel):
 
 
 class ProductCreate(ProductBase):
-    pass
+    supplier_codes: list[Annotated[str, Field(min_length=1, max_length=15)]] | None = Field(
+        default=None, max_length=100,
+    )
+
+    @model_validator(mode="after")
+    def validate_suppliers(self) -> "ProductCreate":
+        from app.product_supplier_services import resolve_supplier_selection
+
+        changes = {"supplier_code": self.supplier_code}
+        if self.supplier_codes is not None:
+            changes["supplier_codes"] = self.supplier_codes
+        self.supplier_codes, self.supplier_code = resolve_supplier_selection([], None, changes, self.supply_source)
+        return self
 
 
 class ProductUpdate(BaseModel):
+    supplier_codes: list[Annotated[str, Field(min_length=1, max_length=15)]] | None = Field(
+        default=None, max_length=100,
+    )
+
+    @field_validator("supplier_codes", "supply_source")
+    @classmethod
+    def non_null_supplier_fields(cls, value):
+        if value is None:
+            raise ValueError("Supplier list and supply source cannot be null")
+        return value
+
     customer_code: str | None = Field(default=None, min_length=1, max_length=15)
     supplier_code: str | None = Field(default=None, min_length=1, max_length=15)
     supply_source: ProductSupplySource | None = None
@@ -257,7 +281,16 @@ class ProductUpdate(BaseModel):
     category: ProductCategory | None = None
 
 
+class ProductSupplierResponse(BaseModel):
+    supplier_code: str
+    supplier_name: str
+    is_active: bool
+    is_primary: bool
+
+
 class ProductResponse(ProductBase, TimestampedResponse, WorkflowResponse):
+    suppliers: list[ProductSupplierResponse] = Field(default_factory=list)
+    supplier_codes: list[str] = Field(default_factory=list)
     code: str
     customer_name: str
     supplier_name: str | None = None
@@ -1951,6 +1984,7 @@ class PurchaseRequestRejection(BaseModel):
 
 
 class PurchaseRequestApprovalItem(BaseModel):
+    supplier_code: str | None = Field(default=None, min_length=1, max_length=15)
     item_id: int = Field(gt=0)
     approved: bool = True
     approved_quantity: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=3)
@@ -1980,6 +2014,9 @@ class PurchaseRequestItemResponse(BaseModel):
     unit: str
     remark: str
     purchase_order_number: str | None = None
+    supplier_code: str | None = None
+    supplier_name: str | None = None
+    available_suppliers: list[ProductSupplierResponse] = Field(default_factory=list)
     approval_status: PurchaseRequestItemApprovalStatus
     approved_quantity: Decimal | None
     review_reason: str | None

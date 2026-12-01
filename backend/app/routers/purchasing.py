@@ -51,6 +51,7 @@ from app.models import (
 from app.module_permissions import ensure_department_access, resolve_department_membership
 from app.operational_services import inventory_unit, require_whole_quantity, to_inventory_quantity
 from app.order_revision_services import append_order_revision, purchase_order_snapshot
+from app.product_supplier_services import supplier_allowed
 from app.purchasing_permissions import (
     PurchasingAccess,
     ensure_purchasing_access,
@@ -274,6 +275,8 @@ async def apply_order_data(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Selected corporation is not a supplier",
         )
+    if order.status == PurchaseOrderStatus.approved and order.supplier_code != supplier.code:
+        raise HTTPException(status_code=409, detail="Supplier cannot change on an approved Purchase Order")
     plant = await db.get(Plant, data.delivery_plant_code)
     if not plant:
         raise HTTPException(
@@ -306,7 +309,15 @@ async def apply_order_data(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=f"Product {item_data.product_code} does not exist",
             )
-        if data.order_kind != PurchaseOrderKind.subcontract and product.supplier_code != supplier.code:
+        original = existing_by_id.get(item_data.id)
+        historical_line = (
+            order.status == PurchaseOrderStatus.approved
+            and order.supplier_code == supplier.code
+            and original is not None and original.product_code == product.code
+            and item_data.quantity_grams <= original.quantity_grams
+        )
+        if (data.order_kind != PurchaseOrderKind.subcontract and not historical_line
+                and not await supplier_allowed(db, product.code, supplier.code)):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=f"Product {product.code} is not registered for supplier {supplier.code}",
@@ -1255,8 +1266,18 @@ async def approve_purchase_order(
 ) -> PurchaseOrderResponse:
     access = await current_access(db, current_user)
     ensure_purchasing_head(access)
-    order = await get_order(db, po_number)
+    order = await get_order(db, po_number, for_update=True)
     ensure_waiting_review(order.status)
+    if order.order_kind != PurchaseOrderKind.subcontract:
+        for item in order.items:
+            if not await supplier_allowed(db, item.product_code, order.supplier_code):
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"Supplier is no longer active for product {item.product_code}. "
+                        "Update the PO before approval."
+                    ),
+                )
     order.status = PurchaseOrderStatus.approved
     order.reviewed_by = current_user.id
     order.reviewed_at = datetime.now(timezone.utc)
