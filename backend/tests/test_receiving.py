@@ -11,9 +11,10 @@ from app.inventory_services import (
     ensure_receiving_posted,
     format_receipt_number,
     grams,
+    so_material_supplier_matches,
 )
 from app.middleware import is_receiving_path
-from app.models import AccessLevel, ReceivingStatus
+from app.models import AccessLevel, ProductSupplySource, ReceivingStatus
 from app.module_permissions import resolve_department_membership
 from app.operational_services import require_whole_quantity
 from app.schemas import ReceivingCreate, ReceivingReversal
@@ -136,3 +137,21 @@ def test_receiving_schema_rejects_document_type_source_mismatch() -> None:
             plant_code="A1B2C",
             storage_location_code="RACK",
         )
+
+
+def test_sales_order_material_receiving_allows_non_external_supply_sources() -> None:
+    assert so_material_supplier_matches(
+        ProductSupplySource.manufactured_internally,
+        None,
+        "ACTUAL-SUPPLIER",
+    )
+    assert so_material_supplier_matches(
+        ProductSupplySource.external_supplier,
+        "SUP-A",
+        "SUP-A",
+    )
+    assert not so_material_supplier_matches(
+        ProductSupplySource.external_supplier,
+        "SUP-A",
+        "SUP-B",
+    )

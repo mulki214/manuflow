@@ -25,6 +25,7 @@ from app.models import (
     Product,
     ProductCategory,
     ProductLot,
+    ProductSupplierChange,
     StorageLocation,
     Transportation,
     User,
@@ -32,6 +33,7 @@ from app.models import (
     WorkflowStatus,
 )
 from app.permissions import can_manage_department, ensure_can_manage
+from app.product_supplier_services import supplier_filter, supplier_options, update_product_suppliers
 from app.qr_services import parse_product_qr
 from app.sales_order_services import bom_would_create_cycle
 from app.schemas import (
@@ -219,9 +221,11 @@ def plant_response(record: Plant, actor: User) -> PlantResponse:
     )
 
 
-async def product_response(db: AsyncSession, record: Product, actor: User) -> ProductResponse:
+async def product_response(db: AsyncSession, record: Product, actor: User, suppliers=None) -> ProductResponse:
     customer = await db.get(Corporation, record.customer_code)
     supplier = await db.get(Corporation, record.supplier_code) if record.supplier_code else None
+    if suppliers is None:
+        suppliers = (await supplier_options(db, [record.code]))[record.code]
     data = {
         key: getattr(record, key)
         for key in (
@@ -249,6 +253,8 @@ async def product_response(db: AsyncSession, record: Product, actor: User) -> Pr
     )
     return ProductResponse(
         **data,
+        suppliers=suppliers,
+        supplier_codes=[s["supplier_code"] for s in suppliers if s["is_active"]],
         customer_name=customer.name if customer else record.customer_code,
         supplier_name=supplier.name if supplier else None,
         stock_by_unit={unit: quantity for unit, quantity in stock_rows.all()},
@@ -947,12 +953,14 @@ async def list_products(
         term = f"%{search.strip()}%"
         filters.append(or_(Product.code.ilike(term), Product.part_name.ilike(term)))
     if supplier_code:
-        filters.append(Product.supplier_code == supplier_code)
+        filters.append(supplier_filter(supplier_code))
     if customer_code:
         filters.append(Product.customer_code == customer_code)
     items, total = await paginated_result(db, Product, filters, page, size)
+    suppliers = await supplier_options(db, [item.code for item in items])
     return PaginatedProducts(
-        items=[await product_response(db, item, current_user) for item in items], total=total, page=page, size=size
+        items=[await product_response(db, item, current_user, suppliers[item.code]) for item in items],
+        total=total, page=page, size=size,
     )
 
 
@@ -1000,9 +1008,12 @@ async def create_product(
         await require_corporation_role(db, data.supplier_code, "supplier")
     record = Product(
         code=await generate_sequential_code(db, "product", data.part_name),
-        **data.model_dump(),
+        **data.model_dump(exclude={"supplier_codes"}),
         **submitted_values(current_user),
     )
+    db.add(record)
+    await db.flush()
+    await update_product_suppliers(db, record, data.model_dump(), current_user.id)
     await commit_create(db, record, "Product code already exists")
     return await product_response(db, record, current_user)
 
@@ -1024,23 +1035,16 @@ async def update_product(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> ProductResponse:
-    record = await db.get(Product, code)
+    record = (await db.execute(select(Product).where(Product.code == code).with_for_update())).scalar_one_or_none()
     if not record:
         raise not_found("Product")
     ensure_can_manage(current_user, record.department_code)
     changes = data.model_dump(exclude_unset=True)
     if "customer_code" in changes:
         await require_corporation_role(db, changes["customer_code"], "customer")
-    if "supplier_code" in changes and changes["supplier_code"]:
-        await require_corporation_role(db, changes["supplier_code"], "supplier")
-    supply_source = changes.get("supply_source", record.supply_source)
-    if supply_source.value == "manufactured_internally":
-        changes["supplier_code"] = None
-    elif not changes.get("supplier_code", record.supplier_code):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Supplier is required for external products",
-        )
+    await update_product_suppliers(db, record, changes, current_user.id)
+    changes.pop("supplier_codes", None)
+    changes.pop("supplier_code", None)
     if changes.get("description") is not None and not changes["description"].strip():
         changes["description"] = (
             f"{changes.get('part_name', record.part_name)} {changes.get('part_no', record.part_no)}"
@@ -1048,6 +1052,21 @@ async def update_product(
     apply_changes(record, changes)
     await commit_update(db, record, "Product could not be updated")
     return await product_response(db, record, current_user)
+
+
+@router.get("/products/{code}/supplier-history")
+async def product_supplier_history(
+    code: str, db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user),
+):
+    record = await db.get(Product, code)
+    if not record:
+        raise not_found("Product")
+    ensure_can_manage(current_user, record.department_code)
+    rows = (await db.scalars(select(ProductSupplierChange).where(
+        ProductSupplierChange.product_code == code,
+    ).order_by(ProductSupplierChange.id.desc()).limit(100))).all()
+    return [{"changed_by": row.changed_by, "created_at": row.created_at,
+             "before": row.before_snapshot, "after": row.after_snapshot} for row in rows]
 
 
 @router.delete("/products/{code}", status_code=status.HTTP_204_NO_CONTENT)

@@ -329,8 +329,11 @@ class _MasterDataPageState extends State<MasterDataPage>
         ('Product Category', value('category').replaceAll('_', ' ')),
         ('Customer Code', value('customer_code')),
         ('Customer Name', value('customer_name')),
-        ('Supplier Code', value('supplier_code')),
-        ('Supplier Name', value('supplier_name')),
+        (
+          'Primary Supplier',
+          '${value('supplier_code')} — ${value('supplier_name')}',
+        ),
+        ('Active Suppliers', record.supplierSummary),
         ('Part Name', value('part_name')),
         ('Part No', value('part_no')),
         ('Description', value('description')),

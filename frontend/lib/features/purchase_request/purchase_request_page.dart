@@ -138,6 +138,19 @@ class _PurchaseRequestPageState extends State<PurchaseRequestPage> {
   }
 
   Future<void> _approvePartial(Map<String, dynamic> pr) async {
+    try {
+      pr = await widget.auth.api.getJson(
+        '/purchase-requests/${Uri.encodeComponent(pr['request_number'].toString())}',
+      );
+    } on ApiException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(e.message)));
+      }
+      return;
+    }
+    if (!mounted) return;
     final lines = (pr['items'] as List)
         .cast<Map<String, dynamic>>()
         .map(_PurchaseRequestApprovalLine.fromJson)
@@ -611,8 +624,17 @@ class _PurchaseRequestApprovalLine {
     required this.productLabel,
     required this.requestedQuantity,
     required this.unit,
+    required this.requiresSupplier,
+    required this.suppliers,
   }) : approvedQuantity = TextEditingController(text: requestedQuantity),
-       reason = TextEditingController();
+       reason = TextEditingController() {
+    final primary = suppliers.where((s) => s['is_primary'] == true);
+    supplierCode = primary.isNotEmpty
+        ? primary.first['supplier_code']?.toString()
+        : suppliers.length == 1
+        ? suppliers.first['supplier_code']?.toString()
+        : null;
+  }
 
   factory _PurchaseRequestApprovalLine.fromJson(
     Map<String, dynamic> json,
@@ -625,12 +647,20 @@ class _PurchaseRequestApprovalLine {
       json['unit']?.toString() ?? 'pcs',
     ),
     unit: json['unit']?.toString() ?? 'pcs',
+    requiresSupplier: json['product_code'] != null,
+    suppliers: (json['available_suppliers'] as List? ?? const [])
+        .cast<Map<String, dynamic>>()
+        .where((s) => s['is_active'] == true)
+        .toList(),
   );
 
   final int itemId;
   final String productLabel;
   final String requestedQuantity;
   final String unit;
+  final bool requiresSupplier;
+  final List<Map<String, dynamic>> suppliers;
+  String? supplierCode;
   bool approved = true;
   final TextEditingController approvedQuantity;
   final TextEditingController reason;
@@ -674,6 +704,12 @@ class _PurchaseRequestApprovalDialogState
     setState(() => _error = null);
     for (final line in widget.lines) {
       final quantity = double.tryParse(line.approvedQuantity.text.trim());
+      if (line.approved && line.requiresSupplier && line.supplierCode == null) {
+        setState(
+          () => _error = 'Select a supplier for every approved product.',
+        );
+        return;
+      }
       if (line.approved && (quantity == null || quantity <= 0)) {
         setState(
           () => _error = 'Enter an approved quantity for every selected item.',
@@ -703,6 +739,8 @@ class _PurchaseRequestApprovalDialogState
                     ? line.approvedQuantity.text.trim()
                     : '0',
                 'reason': line.reason.text.trim(),
+                if (line.approved && line.requiresSupplier)
+                  'supplier_code': line.supplierCode,
               },
             )
             .toList(),
@@ -749,6 +787,28 @@ class _PurchaseRequestApprovalDialogState
                                 () => line.approved = value ?? false,
                               ),
                       ),
+                      if (line.requiresSupplier) ...[
+                        SearchableSelectField<String>(
+                          value: line.supplierCode,
+                          labelText: 'Supplier *',
+                          searchHint: 'Search supplier code or name',
+                          enabled: line.approved && !_saving,
+                          options: line.suppliers
+                              .map(
+                                (s) => SearchableSelectOption<String>(
+                                  value: s['supplier_code'].toString(),
+                                  label:
+                                      '${s['supplier_code']} — ${s['supplier_name']}${s['is_primary'] == true ? ' (Primary)' : ''}',
+                                ),
+                              )
+                              .toList(),
+                          emptyMessage:
+                              'No active suppliers. Update the product in Master Data first.',
+                          onChanged: (value) =>
+                              setState(() => line.supplierCode = value),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
                       Row(
                         children: [
                           Expanded(
@@ -889,6 +949,7 @@ class _PurchaseRequestDetailDialog extends StatelessWidget {
                     DataColumn(label: Text('Review Reason')),
                     DataColumn(label: Text('Remark')),
                     DataColumn(label: Text('Generated PO')),
+                    DataColumn(label: Text('Supplier')),
                   ],
                   rows: items
                       .map(
@@ -944,6 +1005,16 @@ class _PurchaseRequestDetailDialog extends StatelessWidget {
                             DataCell(
                               CopyableCodeText(
                                 _text(item['purchase_order_number']),
+                              ),
+                            ),
+                            DataCell(
+                              SizedBox(
+                                width: 200,
+                                child: SelectableText(
+                                  item['supplier_code'] == null
+                                      ? '-'
+                                      : '${item['supplier_code']} — ${item['supplier_name'] ?? ''}',
+                                ),
                               ),
                             ),
                           ],

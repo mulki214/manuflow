@@ -31,11 +31,14 @@ from app.models import (
     SalesOrderStatus,
     User,
 )
+from app.product_supplier_services import supplier_options
 from app.purchasing_services import generate_purchase_order_number, payment_due_date
 from app.schemas import (
     PaginatedPurchaseRequests,
+    ProductSupplierResponse,
     PurchaseRequestApproval,
     PurchaseRequestCreate,
+    PurchaseRequestItemResponse,
     PurchaseRequestRejection,
     PurchaseRequestResponse,
     PurchaseRequestUpdate,
@@ -52,13 +55,14 @@ def can_view_all(user: User) -> bool:
     return user.department_code == settings.purchasing_department_code
 
 
-async def get_request(db: AsyncSession, number: str) -> PurchaseRequest:
+async def get_request(db: AsyncSession, number: str, *, for_update: bool = False) -> PurchaseRequest:
+    query = select(PurchaseRequest).options(selectinload(PurchaseRequest.items)).where(
+        PurchaseRequest.request_number == number
+    )
+    if for_update:
+        query = query.with_for_update()
     record = (
-        await db.execute(
-            select(PurchaseRequest)
-            .options(selectinload(PurchaseRequest.items))
-            .where(PurchaseRequest.request_number == number)
-        )
+        await db.execute(query)
     ).scalar_one_or_none()
     if not record:
         raise HTTPException(status_code=404, detail="Purchase Request not found")
@@ -112,6 +116,17 @@ async def response(db: AsyncSession, record: PurchaseRequest, user: User) -> Pur
     reviewer = await db.get(User, record.reviewed_by) if record.reviewed_by else None
     creator_name = f"{creator.first_name} {creator.last_name}".strip() if creator else record.created_by
     reviewer_name = f"{reviewer.first_name} {reviewer.last_name}".strip() if reviewer else None
+    options = {}
+    if (record.status == PurchaseRequestStatus.waiting_review
+            and can_review(user) and record.request_type != "free_text"):
+        options = await supplier_options(db, list({item.product_code for item in record.items if item.product_code}))
+    items = []
+    for item in record.items:
+        item_response = PurchaseRequestItemResponse.model_validate(item)
+        item_response.available_suppliers = [
+            ProductSupplierResponse(**option) for option in options.get(item.product_code, []) if option["is_active"]
+        ]
+        items.append(item_response)
     return PurchaseRequestResponse(
         request_number=record.request_number,
         request_type=record.request_type,
@@ -145,7 +160,7 @@ async def response(db: AsyncSession, record: PurchaseRequest, user: User) -> Pur
             if record.status != PurchaseRequestStatus.waiting_review and record.reviewed_by and record.reviewed_at
             else None
         ),
-        items=record.items,
+        items=items,
         created_at=record.created_at,
         updated_at=record.updated_at,
     )
@@ -359,7 +374,7 @@ async def update_request(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> PurchaseRequestResponse:
-    record = await get_request(db, request_number)
+    record = await get_request(db, request_number, for_update=True)
     if record.created_by != current_user.id:
         raise HTTPException(status_code=403, detail="Only the requester can edit this Purchase Request")
     if record.status != PurchaseRequestStatus.waiting_review:
@@ -452,7 +467,7 @@ async def approve(
 ) -> PurchaseRequestResponse:
     if not can_review(current_user):
         raise HTTPException(status_code=403, detail="Only Head Purchasing can review Purchase Requests")
-    record = await get_request(db, request_number)
+    record = await get_request(db, request_number, for_update=True)
     if record.status != PurchaseRequestStatus.waiting_review:
         raise HTTPException(status_code=409, detail="Purchase Request has already been reviewed")
     if not record.delivery_plant_code or not record.requested_delivery_date:
@@ -586,18 +601,20 @@ async def approve(
                 raise HTTPException(
                     status_code=409, detail=f"Approved PO quantity exceeds remaining SO/BOM demand for {product.code}"
                 )
-    missing_supplier = [
-        item.product_code
-        for item, product in ((item, products[item.product_code]) for item in approved_items)
-        if not product or not product.supplier_code
-    ]
-    if missing_supplier:
-        raise HTTPException(
-            status_code=422, detail=f"Products need an external supplier before approval: {', '.join(missing_supplier)}"
-        )
+    options = await supplier_options(db, list(products))
     grouped: dict[str, list[PurchaseRequestItem]] = {}
     for item in approved_items:
-        grouped.setdefault(products[item.product_code].supplier_code, []).append(item)
+        available = {option["supplier_code"]: option for option in options.get(item.product_code, [])
+                     if option["is_active"]}
+        decision = decisions.get(item.id)
+        selected = decision.supplier_code if decision else None
+        if selected is None and len(available) == 1:
+            selected = next(iter(available))
+        if not selected or selected not in available:
+            raise HTTPException(status_code=422, detail=f"Select an active supplier for {item.part_name}")
+        item.supplier_code = selected
+        item.supplier_name = available[selected]["supplier_name"]
+        grouped.setdefault(selected, []).append(item)
     for supplier_code, items in grouped.items():
         supplier = await db.get(Corporation, supplier_code)
         if not supplier or not supplier.is_supplier:
@@ -677,7 +694,7 @@ async def reject(
 ) -> PurchaseRequestResponse:
     if not can_review(current_user):
         raise HTTPException(status_code=403, detail="Only Head Purchasing can review Purchase Requests")
-    record = await get_request(db, request_number)
+    record = await get_request(db, request_number, for_update=True)
     if record.status != PurchaseRequestStatus.waiting_review:
         raise HTTPException(status_code=409, detail="Purchase Request has already been reviewed")
     now = datetime.now(ZoneInfo(settings.business_timezone))
