@@ -1,10 +1,10 @@
-import 'package:file_saver/file_saver.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/api_client.dart';
 import '../../shared/app_module_scaffold.dart';
 import '../../shared/app_sidebar.dart' show AppModule;
 import '../../shared/modal_widgets.dart';
+import '../../shared/pdf_preview.dart';
 import '../../shared/searchable_select_field.dart';
 import '../../shared/select_option_labels.dart';
 import '../../shared/units.dart';
@@ -57,20 +57,23 @@ class _QuotationPageState extends State<QuotationPage> {
   Future<void> _download(Map<String, dynamic> item) async {
     try {
       final number = item['quotation_number'].toString();
-      final bytes = await widget.auth.api.getBytes(
-        '/quotations/${Uri.encodeComponent(number)}/pdf',
-      );
-      await FileSaver.instance.saveFile(
-        name: 'quotation-$number',
-        bytes: bytes,
-        fileExtension: 'pdf',
-        mimeType: MimeType.pdf,
+      await openPdfPreview(
+        loadBytes: () => widget.auth.api.getBytes(
+          '/quotations/${Uri.encodeComponent(number)}/pdf',
+        ),
+        filename: 'quotation-$number.pdf',
       );
     } on ApiException catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Unable to open PDF: $error')));
       }
     }
   }
@@ -533,7 +536,7 @@ class _QuotationPageState extends State<QuotationPage> {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 IconButton(
-                                  tooltip: 'Download PDF',
+                                  tooltip: 'View PDF',
                                   onPressed: () => _download(item),
                                   icon: const Icon(
                                     Icons.picture_as_pdf_outlined,

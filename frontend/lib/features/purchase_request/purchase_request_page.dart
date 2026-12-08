@@ -1,10 +1,10 @@
-import 'package:file_saver/file_saver.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/api_client.dart';
 import '../../shared/app_module_scaffold.dart';
 import '../../shared/app_sidebar.dart';
 import '../../shared/modal_widgets.dart';
+import '../../shared/pdf_preview.dart';
 import '../../shared/product_qr_label_dialog.dart';
 import '../../shared/searchable_select_field.dart';
 import '../../shared/units.dart';
@@ -59,18 +59,15 @@ class _PurchaseRequestPageState extends State<PurchaseRequestPage> {
   Future<void> _pdf(Map<String, dynamic> pr) async {
     final n = pr['request_number'].toString();
     try {
-      final b = await widget.auth.api.getBytes(
-        '/purchase-requests/${Uri.encodeComponent(n)}/pdf',
-      );
-      await FileSaver.instance.saveFile(
-        name: 'purchase-request-$n',
-        bytes: b,
-        fileExtension: 'pdf',
-        mimeType: MimeType.pdf,
+      await openPdfPreview(
+        loadBytes: () => widget.auth.api.getBytes(
+          '/purchase-requests/${Uri.encodeComponent(n)}/pdf',
+        ),
+        filename: 'purchase-request-$n.pdf',
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Purchase Request $n PDF downloaded')),
+          SnackBar(content: Text('Purchase Request $n PDF opened')),
         );
       }
     } on ApiException catch (e) {
@@ -78,6 +75,12 @@ class _PurchaseRequestPageState extends State<PurchaseRequestPage> {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Unable to open PDF: $error')));
       }
     }
   }
@@ -244,7 +247,7 @@ class _PurchaseRequestPageState extends State<PurchaseRequestPage> {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 IconButton(
-                                  tooltip: 'Download PDF',
+                                  tooltip: 'View PDF',
                                   onPressed: () => _pdf(p),
                                   icon: const Icon(
                                     Icons.picture_as_pdf_outlined,

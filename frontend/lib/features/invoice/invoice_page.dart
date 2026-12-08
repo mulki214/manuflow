@@ -1,10 +1,10 @@
-import 'package:file_saver/file_saver.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/api_client.dart';
 import '../../shared/app_module_scaffold.dart';
 import '../../shared/app_sidebar.dart' show AppModule;
 import '../../shared/modal_widgets.dart';
+import '../../shared/pdf_preview.dart';
 import '../../shared/searchable_select_field.dart';
 import '../auth/auth_controller.dart';
 
@@ -55,17 +55,16 @@ class _InvoicePageState extends State<InvoicePage> {
   Future<void> _download(Map<String, dynamic> invoice) async {
     final number = invoice['invoice_number'].toString();
     try {
-      final bytes = await widget.auth.api.getBytes(
-        '/invoices/${Uri.encodeComponent(number)}/pdf',
-      );
-      await FileSaver.instance.saveFile(
-        name: 'invoice-$number',
-        bytes: bytes,
-        fileExtension: 'pdf',
-        mimeType: MimeType.pdf,
+      await openPdfPreview(
+        loadBytes: () => widget.auth.api.getBytes(
+          '/invoices/${Uri.encodeComponent(number)}/pdf',
+        ),
+        filename: 'invoice-$number.pdf',
       );
     } on ApiException catch (error) {
       _message(error.message);
+    } catch (error) {
+      _message('Unable to open PDF: $error');
     }
   }
 
@@ -617,7 +616,7 @@ class _InvoicePageState extends State<InvoicePage> {
                                     spacing: 0,
                                     children: [
                                       IconButton(
-                                        tooltip: 'Download PDF',
+                                        tooltip: 'View PDF',
                                         onPressed: () => _download(invoice),
                                         icon: const Icon(
                                           Icons.picture_as_pdf_outlined,

@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:file_saver/file_saver.dart';
 
 import '../../core/api_client.dart';
 import '../../shared/app_sidebar.dart';
 import '../../shared/crud_widgets.dart';
 import '../../shared/module_navigation.dart';
 import '../../shared/modal_widgets.dart';
+import '../../shared/pdf_preview.dart';
 import '../../shared/product_qr_label_dialog.dart';
 import '../../shared/units.dart';
 import '../auth/auth_controller.dart';
@@ -145,17 +145,16 @@ class _PurchasingPageState extends State<PurchasingPage> {
 
   Future<void> _downloadPdf(PurchaseOrderModel order) async {
     try {
-      final bytes = await widget.auth.api.getBytes(
-        '/purchasing/${Uri.encodeComponent(order.poNumber)}/pdf',
-      );
-      await FileSaver.instance.saveFile(
-        name: 'purchase-order-${order.poNumber.replaceAll('/', '-')}',
-        bytes: bytes,
-        fileExtension: 'pdf',
-        mimeType: MimeType.pdf,
+      await openPdfPreview(
+        loadBytes: () => widget.auth.api.getBytes(
+          '/purchasing/${Uri.encodeComponent(order.poNumber)}/pdf',
+        ),
+        filename: 'purchase-order-${order.poNumber.replaceAll('/', '-')}.pdf',
       );
     } on ApiException catch (exception) {
       _showError(exception.message);
+    } catch (error) {
+      _showError('Unable to open PDF: $error');
     }
   }
 
@@ -1080,7 +1079,7 @@ class _PurchasingPageState extends State<PurchasingPage> {
           OutlinedButton.icon(
             onPressed: () => _downloadPdf(order),
             icon: const Icon(Icons.picture_as_pdf_outlined),
-            label: const Text('Download PDF'),
+            label: const Text('View PDF'),
           ),
           if (order.canEdit)
             OutlinedButton.icon(
