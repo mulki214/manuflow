@@ -103,7 +103,9 @@ class _WipExecutionFormDialogState extends State<WipExecutionFormDialog> {
           '/production/processes?page=1&size=100&active_only=true&plant_code=${widget.job.plantCode}',
         ),
         widget.api.getJson('/master-data/machines?page=1&size=100'),
-        widget.api.getJson('/master-data/products?page=1&size=100'),
+        widget.api.getJson(
+          '/production/wip-jobs/${widget.job.id}/output-products',
+        ),
         widget.api.getJson(
           '/production/repair-routes?product_code=${widget.job.productCode}',
         ),
@@ -120,9 +122,7 @@ class _WipExecutionFormDialogState extends State<WipExecutionFormDialog> {
             .cast<Map<String, dynamic>>()
             .where((item) => item['plant_code'] == widget.job.plantCode)
             .toList();
-        _products = (responses[2]['items'] as List)
-            .cast<Map<String, dynamic>>()
-            .toList();
+        _products = (responses[2] as List).cast<Map<String, dynamic>>();
         _repairRoutes = (responses[3] as List).cast<Map<String, dynamic>>();
       });
     } on ApiException catch (exception) {
@@ -768,6 +768,8 @@ class _WipExecutionFormDialogState extends State<WipExecutionFormDialog> {
                         value: _outputProduct,
                         labelText: 'Good Output Product',
                         searchHint: 'Search output product',
+                        helperText:
+                            'Only this product and compatible products configured in BOM are available.',
                         options: _products
                             .map(
                               (item) => SearchableSelectOption(

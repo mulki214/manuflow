@@ -73,6 +73,7 @@ from app.schemas import (
     ProductProcessStandardResponse,
     RepairRouteCreate,
     RepairRouteResponse,
+    WipOutputProductOption,
     WipProcessCreate,
     WipProcessResponse,
     WipProcessUpdate,
@@ -631,6 +632,63 @@ async def list_interplant_transfers(
         page=page,
         size=size,
     )
+
+
+@router.get("/wip-jobs/{job_id}/output-products", response_model=list[WipOutputProductOption])
+async def list_wip_output_products(
+    job_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> list[WipOutputProductOption]:
+    await current_access(db, current_user)
+    job = await db.get(WipLotJob, job_id)
+    if not job:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="WIP Job not found")
+
+    source_product = await db.get(Product, job.product_code)
+    if not source_product:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="WIP Job product was not found")
+
+    compatible_outputs = []
+    if source_product.category != ProductCategory.multi_stage_manufactured:
+        active_bom_item_count = (
+            select(func.count(BillOfMaterialItem.id))
+            .where(
+                BillOfMaterialItem.finished_product_code == Product.code,
+                BillOfMaterialItem.is_active.is_(True),
+            )
+            .correlate(Product)
+            .scalar_subquery()
+        )
+        compatible_outputs = (
+            await db.execute(
+                select(Product)
+                .join(BillOfMaterial, BillOfMaterial.finished_product_code == Product.code)
+                .join(BillOfMaterialItem, BillOfMaterialItem.finished_product_code == Product.code)
+                .where(
+                    Product.code != job.product_code,
+                    BillOfMaterial.output_unit.is_not(None),
+                    BillOfMaterialItem.material_product_code == job.product_code,
+                    BillOfMaterialItem.unit == job.unit,
+                    BillOfMaterialItem.is_active.is_(True),
+                    active_bom_item_count == 1,
+                )
+                .order_by(Product.part_name, Product.code)
+            )
+        ).scalars().all()
+
+    return [
+        WipOutputProductOption(
+            code=product.code,
+            part_name=product.part_name,
+            part_no=product.part_no,
+            description=product.description,
+            category=product.category,
+            default_cycle_time_seconds=product.default_cycle_time_seconds,
+            productivity_percentage=product.productivity_percentage,
+        )
+        for product in [source_product, *compatible_outputs]
+    ]
 
 
 @router.post(

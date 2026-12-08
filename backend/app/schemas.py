@@ -1356,6 +1356,16 @@ class ProductionWipJobResponse(BaseModel):
     updated_at: datetime
 
 
+class WipOutputProductOption(BaseModel):
+    code: str
+    part_name: str
+    part_no: str
+    description: str
+    category: ProductCategory
+    default_cycle_time_seconds: Decimal | None
+    productivity_percentage: Decimal
+
+
 class PaginatedProductionWipJobs(BaseModel):
     items: list[ProductionWipJobResponse]
     total: int
