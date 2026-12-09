@@ -5,13 +5,17 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.database import get_db
 from app.dependencies import get_current_user
 from app.document_services import excel_bytes
 from app.models import (
+    Corporation,
     Delivery,
     FinishGoodReceipt,
+    InterPlantWipTransfer,
+    InterPlantWipTransferStatus,
     Plant,
     Product,
     ProductionExecution,
@@ -23,8 +27,11 @@ from app.models import (
     SalesOrder,
     SalesOrderItem,
     StorageLocation,
+    SubcontractDispatch,
+    SubcontractDispatchStatus,
     WipLotJob,
     WipLotStatus,
+    WipProcess,
 )
 from app.production_services import effective_target_cycle_time
 
@@ -35,20 +42,77 @@ reporting_router = APIRouter(prefix="/reporting", tags=["Reporting"])
 def stock_report_rows(rows) -> list[dict]:
     return [
         {
+            "record_type": "Warehouse Stock",
             "product_code": r[0],
             "product_name": r[1],
             "product_description": r[2],
             "lot_number": r[3],
+            "lot_segment_code": "-",
+            "quantity_basis": "On hand",
+            "status": "In Stock",
+            "process_code": "-",
+            "process_name": "-",
             "plant_code": r[4],
             "plant_name": r[5],
+            "current_location": r[7],
             "storage_location_code": r[6],
             "storage_location_name": r[7],
             "storage_location_description": r[8],
             "unit": r[9],
             "quantity": r[10],
+            "reference_number": "-",
+            "open_output_quantity": None,
+            "output_unit": None,
         }
         for r in rows
     ]
+
+
+def wip_tracking_row(
+    *,
+    record_type: str,
+    product_code: str,
+    product_name: str,
+    product_description: str,
+    lot_number: str,
+    lot_segment_code: str,
+    quantity_basis: str,
+    status: str,
+    process_code: str,
+    process_name: str,
+    plant_code: str,
+    plant_name: str,
+    current_location: str,
+    unit: str,
+    quantity: Decimal,
+    reference_number: str,
+    open_output_quantity: Decimal | None = None,
+    output_unit: str | None = None,
+) -> dict:
+    """Normalize a non-warehouse lot location into the Stock & WIP report shape."""
+    return {
+        "record_type": record_type,
+        "product_code": product_code,
+        "product_name": product_name,
+        "product_description": product_description,
+        "lot_number": lot_number,
+        "lot_segment_code": lot_segment_code or "-",
+        "quantity_basis": quantity_basis,
+        "status": status,
+        "process_code": process_code or "-",
+        "process_name": process_name or "-",
+        "plant_code": plant_code or "-",
+        "plant_name": plant_name or "-",
+        "current_location": current_location or "-",
+        "storage_location_code": "-",
+        "storage_location_name": "-",
+        "storage_location_description": "-",
+        "unit": unit,
+        "quantity": quantity,
+        "reference_number": reference_number or "-",
+        "open_output_quantity": open_output_quantity,
+        "output_unit": output_unit,
+    }
 
 
 def product_stock_report_rows(rows) -> list[dict]:
@@ -213,7 +277,153 @@ async def stock_report(db: AsyncSession = Depends(get_db), _=Depends(get_current
             ProductLot.unit,
         )
     )
-    return stock_report_rows(rows.all())
+    records = stock_report_rows(rows.all())
+
+    active_wip_statuses = (
+        WipLotStatus.queued,
+        WipLotStatus.in_process,
+        WipLotStatus.awaiting_qc,
+        WipLotStatus.awaiting_finish_goods,
+        WipLotStatus.repair_required,
+        WipLotStatus.repair_in_process,
+        WipLotStatus.ng,
+    )
+    wip_rows = await db.execute(
+        select(WipLotJob, Product.part_name, Product.description, Plant.name, WipProcess.name)
+        .join(Product, Product.code == WipLotJob.product_code)
+        .join(Plant, Plant.code == WipLotJob.plant_code)
+        .outerjoin(WipProcess, WipProcess.code == WipLotJob.process_code)
+        .where(WipLotJob.status.in_(active_wip_statuses), WipLotJob.current_quantity > 0)
+    )
+    for job, product_name, description, plant_name, process_name in wip_rows.all():
+        records.append(
+            wip_tracking_row(
+                record_type="Production WIP",
+                product_code=job.product_code,
+                product_name=product_name,
+                product_description=description,
+                lot_number=job.lot_number,
+                lot_segment_code=job.lot_segment_code,
+                quantity_basis="Current WIP",
+                status=job.status.value.replace("_", " ").title(),
+                process_code=job.process_code,
+                process_name=process_name,
+                plant_code=job.plant_code,
+                plant_name=plant_name,
+                current_location="Production WIP",
+                unit=job.unit,
+                quantity=job.current_quantity,
+                reference_number=job.source_transfer_number,
+            )
+        )
+
+    transit_rows = await db.execute(
+        select(InterPlantWipTransfer).where(InterPlantWipTransfer.status == InterPlantWipTransferStatus.in_transit)
+    )
+    for transfer in transit_rows.scalars():
+        records.append(
+            wip_tracking_row(
+                record_type="Inter-Plant WIP",
+                product_code=transfer.product_code,
+                product_name=transfer.product_name,
+                product_description=transfer.description,
+                lot_number=transfer.lot_number,
+                lot_segment_code=transfer.lot_segment_code,
+                quantity_basis="In Transit",
+                status="In Transit",
+                process_code=transfer.destination_process_code,
+                process_name=transfer.destination_process_name,
+                plant_code=f"{transfer.source_plant_code} → {transfer.destination_plant_code}",
+                plant_name=f"{transfer.source_plant_name} → {transfer.destination_plant_name}",
+                current_location="Between Plants",
+                unit=transfer.unit,
+                quantity=transfer.quantity,
+                reference_number=transfer.transfer_number,
+            )
+        )
+
+    source_job = aliased(WipLotJob)
+    source_lot = aliased(ProductLot)
+    job_plant = aliased(Plant)
+    lot_plant = aliased(Plant)
+    subcontract_process = aliased(WipProcess)
+    dispatch_rows = await db.execute(
+        select(
+            SubcontractDispatch,
+            Product.part_name,
+            Product.description,
+            Corporation.name,
+            PurchaseOrderItem.unit,
+            source_job.lot_segment_code,
+            source_job.plant_code,
+            source_lot.plant_code,
+            job_plant.name,
+            lot_plant.name,
+            subcontract_process.name,
+        )
+        .join(Product, Product.code == SubcontractDispatch.product_code)
+        .join(Corporation, Corporation.code == SubcontractDispatch.subcontractor_code)
+        .join(PurchaseOrderItem, PurchaseOrderItem.id == SubcontractDispatch.purchase_order_item_id)
+        .outerjoin(source_job, source_job.id == SubcontractDispatch.source_wip_job_id)
+        .outerjoin(source_lot, source_lot.id == SubcontractDispatch.source_lot_id)
+        .outerjoin(job_plant, job_plant.code == source_job.plant_code)
+        .outerjoin(lot_plant, lot_plant.code == source_lot.plant_code)
+        .outerjoin(subcontract_process, subcontract_process.code == SubcontractDispatch.process_to_code)
+        .where(
+            SubcontractDispatch.status.in_(
+                (SubcontractDispatchStatus.dispatched, SubcontractDispatchStatus.partially_received)
+            )
+        )
+    )
+    for (
+        dispatch,
+        product_name,
+        product_description,
+        subcontractor_name,
+        output_unit,
+        segment_code,
+        job_plant_code,
+        lot_plant_code,
+        source_plant_name,
+        lot_source_plant_name,
+        process_name,
+    ) in dispatch_rows.all():
+        open_output = max(dispatch.expected_output_quantity - dispatch.returned_quantity, Decimal("0"))
+        if open_output <= 0:
+            continue
+        source_plant_code = job_plant_code or lot_plant_code or "-"
+        records.append(
+            wip_tracking_row(
+                record_type="Subcontract WIP",
+                product_code=dispatch.product_code,
+                product_name=product_name,
+                product_description=product_description,
+                lot_number=dispatch.lot_number,
+                lot_segment_code=segment_code or "-",
+                quantity_basis="Input dispatched",
+                status=("Partially Returned" if dispatch.returned_quantity > 0 else "At Subcontractor"),
+                process_code=dispatch.process_to_code,
+                process_name=process_name,
+                plant_code=source_plant_code,
+                plant_name=source_plant_name or lot_source_plant_name or "-",
+                current_location=subcontractor_name,
+                unit=dispatch.unit,
+                quantity=dispatch.quantity,
+                reference_number=dispatch.dispatch_number,
+                open_output_quantity=open_output,
+                output_unit=output_unit,
+            )
+        )
+
+    return sorted(
+        records,
+        key=lambda row: (
+            row["product_code"],
+            row["lot_number"],
+            row["lot_segment_code"],
+            row["record_type"],
+        ),
+    )
 
 
 async def product_stock_report(db: AsyncSession, _=None) -> list[dict]:
@@ -249,33 +459,53 @@ async def product_stock_report(db: AsyncSession, _=None) -> list[dict]:
 async def export_stock_report(db: AsyncSession = Depends(get_db), _=Depends(get_current_user)) -> StreamingResponse:
     records = await stock_report(db, _)
     content = excel_bytes(
-        "Stock by Lot",
+        "Stock & WIP by Lot",
         [
+            "Record Type",
             "Product Code",
             "Product Name",
             "Product Description",
             "Lot",
+            "Lot Segment",
+            "Quantity Basis",
             "Quantity",
             "Unit",
+            "Status",
+            "Process Code",
+            "Process Name",
             "Plant Code",
             "Plant Name",
+            "Current Location",
             "Storage Location Code",
             "Storage Location Name",
             "Storage Location Description",
+            "Reference Number",
+            "Open Output Quantity",
+            "Output Unit",
         ],
         [
             [
+                row["record_type"],
                 row["product_code"],
                 row["product_name"],
                 row["product_description"],
                 row["lot_number"],
+                row["lot_segment_code"],
+                row["quantity_basis"],
                 float(row["quantity"]),
                 row["unit"],
+                row["status"],
+                row["process_code"],
+                row["process_name"],
                 row["plant_code"],
                 row["plant_name"],
+                row["current_location"],
                 row["storage_location_code"],
                 row["storage_location_name"],
                 row["storage_location_description"],
+                row["reference_number"],
+                float(row["open_output_quantity"]) if row["open_output_quantity"] is not None else None,
+                row["output_unit"] or "",
             ]
             for row in records
         ],

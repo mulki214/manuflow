@@ -614,7 +614,7 @@ async def download_sales_order_pdf(
     return Response(
         content=content,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="sales-order-{safe_number}.pdf"'},
+        headers={"Content-Disposition": f'inline; filename="sales-order-{safe_number}.pdf"'},
     )
 
 

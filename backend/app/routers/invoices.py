@@ -508,7 +508,7 @@ async def download_invoice_pdf(
     return Response(
         content=content,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="invoice-{safe_number}.pdf"'},
+        headers={"Content-Disposition": f'inline; filename="invoice-{safe_number}.pdf"'},
     )
 
 

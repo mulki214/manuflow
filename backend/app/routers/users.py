@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.dependencies import get_current_user
 from app.models import AccessLevel, Department, User
+from app.module_permissions import LOGISTICS_DEPARTMENT_CODE
 from app.permissions import can_manage_department, ensure_can_assign_access, ensure_can_manage
 from app.schemas import PasswordChangeRequest, UserCreate, UserListResponse, UserResponse, UserUpdate
 from app.security import hash_password, verify_password
@@ -31,6 +32,14 @@ async def validate_department(db: AsyncSession, department_code: str | None) -> 
     if not department:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Department not found")
     return department
+
+
+def validate_courier_department(role: str | None, department_code: str | None) -> None:
+    if role and role.strip().lower() == "courier" and department_code != LOGISTICS_DEPARTMENT_CODE:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Courier users must belong to the Logistics / Courier department",
+        )
 
 
 async def user_response(db: AsyncSession, user: User, actor: User) -> UserResponse:
@@ -89,6 +98,7 @@ async def add_user(
     current_user: User = Depends(get_current_user),
 ) -> UserResponse:
     await validate_department(db, data.department_code)
+    validate_courier_department(data.role, data.department_code)
     ensure_can_assign_access(current_user, data.access_level)
     if current_user.access_level != AccessLevel.administrator and data.department_code != current_user.department_code:
         raise HTTPException(
@@ -130,6 +140,10 @@ async def edit_user(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User tidak ditemukan")
     ensure_can_manage(current_user, user.department_code)
     changes = data.model_dump(exclude_unset=True)
+    validate_courier_department(
+        changes.get("role", user.role),
+        changes.get("department_code", user.department_code),
+    )
     if "department_code" in changes:
         await validate_department(db, changes["department_code"])
         if (

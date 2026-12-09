@@ -1007,7 +1007,7 @@ async def download_subcontract_dispatch_note(
     return Response(
         content=content,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="subcontract-delivery-note-{dispatch_number}.pdf"'},
+        headers={"Content-Disposition": f'inline; filename="subcontract-delivery-note-{dispatch_number}.pdf"'},
     )
 
 
@@ -1187,7 +1187,7 @@ async def download_purchase_order_pdf(
     return StreamingResponse(
         iter([content]),
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="purchase-order-{safe_number}.pdf"'},
+        headers={"Content-Disposition": f'inline; filename="purchase-order-{safe_number}.pdf"'},
     )
 
 

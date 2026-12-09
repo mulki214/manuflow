@@ -555,7 +555,7 @@ async def delete_department(
     record = await db.get(Department, code)
     if not record:
         raise not_found("Department")
-    if record.code in {"GENERAL", "PURCHASING", "SALES", "WAREHOUSE"}:
+    if record.code in {"GENERAL", "PURCHASING", "SALES", "WAREHOUSE", "LOGISTICS"}:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="System departments cannot be deleted",

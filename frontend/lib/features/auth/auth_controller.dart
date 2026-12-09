@@ -63,8 +63,9 @@ class AuthController extends ChangeNotifier {
   bool get canAccessQuality => qualityAccess.canAccess;
   bool get canAccessFinishGood => canAccessWarehouse;
   bool get canAccessDelivery =>
-      currentUser?.role.trim().toLowerCase() == 'courier' ||
-      currentUser?.accessLevel == 'administrator';
+      currentUser?.accessLevel == 'administrator' ||
+      (currentUser?.role.trim().toLowerCase() == 'courier' &&
+          currentUser?.departmentCode == 'LOGISTICS');
 
   Future<void> restoreSession() async {
     final preferences = await SharedPreferences.getInstance();

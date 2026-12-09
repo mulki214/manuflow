@@ -7,6 +7,7 @@ from app.config import settings
 from app.database import SessionLocal
 from app.models import Department, User
 from app.module_permissions import (
+    can_access_delivery,
     resolve_department_access,
     resolve_department_membership,
     resolve_invoice_department_access,
@@ -131,10 +132,10 @@ class DepartmentModuleMiddleware(BaseHTTPMiddleware):
         async with SessionLocal() as db:
             user = await db.get(User, user_id)
             if is_delivery_path(request.url.path):
-                if not user or (user.role.strip().lower() != "courier" and user.access_level.value != "administrator"):
+                if not can_access_delivery(user):
                     return JSONResponse(
                         status_code=status.HTTP_403_FORBIDDEN,
-                        content={"detail": "Only Courier users can access this module"},
+                        content={"detail": "Only Logistics couriers and administrators can access Delivery"},
                     )
                 return await call_next(request)
             department_code, department_name, allow_members = protected_module
