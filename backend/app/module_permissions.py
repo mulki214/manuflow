@@ -4,6 +4,20 @@ from fastapi import HTTPException, status
 
 from app.models import AccessLevel, Department, User
 
+LOGISTICS_DEPARTMENT_CODE = "LOGISTICS"
+
+
+def can_access_delivery(user: User | None) -> bool:
+    """Delivery is available to active administrators and Logistics couriers."""
+    if user is None or not user.is_active:
+        return False
+    if user.access_level == AccessLevel.administrator:
+        return True
+    return (
+        user.role.strip().lower() == "courier"
+        and user.department_code == LOGISTICS_DEPARTMENT_CODE
+    )
+
 
 @dataclass(frozen=True)
 class DepartmentModuleAccess:

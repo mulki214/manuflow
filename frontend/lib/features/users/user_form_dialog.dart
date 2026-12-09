@@ -33,6 +33,7 @@ class _UserFormDialogState extends State<UserFormDialog> {
   String? _error;
 
   bool get _editing => widget.user != null;
+  bool get _isCourierRole => _role.text.trim().toLowerCase() == 'courier';
 
   @override
   void initState() {
@@ -64,11 +65,21 @@ class _UserFormDialogState extends State<UserFormDialog> {
             ),
           )
           .toList();
+      if (_isCourierRole) {
+        _departmentCode = _logisticsDepartment?.code;
+      }
     } on ApiException catch (exception) {
       _error = exception.message;
     } finally {
       if (mounted) setState(() => _loadingLookups = false);
     }
+  }
+
+  LookupOption? get _logisticsDepartment {
+    for (final department in _departments) {
+      if (department.code == 'LOGISTICS') return department;
+    }
+    return null;
   }
 
   @override
@@ -236,7 +247,14 @@ class _UserFormDialogState extends State<UserFormDialog> {
                         ),
                       ],
                       onChanged: (value) =>
-                          setState(() => _role.text = value ?? ''),
+                          setState(() {
+                            _role.text = value ?? '';
+                            if (_isCourierRole) {
+                              _departmentCode = _logisticsDepartment?.code;
+                            } else if (_departmentCode == 'LOGISTICS') {
+                              _departmentCode = null;
+                            }
+                          }),
                       validator: (value) => value == null ? 'Required' : null,
                     ),
                     SearchableSelectField<String>(
@@ -248,6 +266,10 @@ class _UserFormDialogState extends State<UserFormDialog> {
                           : null,
                       labelText: 'Department',
                       searchHint: 'Search department',
+                      enabled: !_loadingLookups && !_isCourierRole,
+                      helperText: _isCourierRole
+                          ? 'Courier users are assigned to Logistics / Courier.'
+                          : null,
                       options: _departments
                           .map(
                             (item) => SearchableSelectOption(

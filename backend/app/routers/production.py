@@ -880,7 +880,7 @@ async def download_interplant_transfer_pdf(
         content=content,
         media_type="application/pdf",
         headers={
-            "Content-Disposition": f'attachment; filename="inter-plant-delivery-note-{payload.transfer_number}.pdf"'
+            "Content-Disposition": f'inline; filename="inter-plant-delivery-note-{payload.transfer_number}.pdf"'
         },
     )
 

@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from app.routers.analytics import product_stock_report_rows, stock_report_rows
+from app.routers.analytics import product_stock_report_rows, stock_report_rows, wip_tracking_row
 
 
 def test_stock_report_rows_include_names_and_descriptions_for_code_references() -> None:
@@ -24,19 +24,86 @@ def test_stock_report_rows_include_names_and_descriptions_for_code_references() 
 
     assert records == [
         {
+            "record_type": "Warehouse Stock",
             "product_code": "PRD-01",
             "product_name": "Part A",
             "product_description": "Part A Description",
             "lot_number": "LOT-001",
+            "lot_segment_code": "-",
+            "quantity_basis": "On hand",
+            "status": "In Stock",
+            "process_code": "-",
+            "process_name": "-",
             "plant_code": "PLT-01",
             "plant_name": "Plant One",
+            "current_location": "Main Rack",
             "storage_location_code": "LOC-01",
             "storage_location_name": "Main Rack",
             "storage_location_description": "Raw material storage",
             "unit": "pcs",
             "quantity": Decimal("12"),
+            "reference_number": "-",
+            "open_output_quantity": None,
+            "output_unit": None,
         }
     ]
+
+
+def test_wip_tracking_row_keeps_segment_stage_location_and_unit_explicit() -> None:
+    record = wip_tracking_row(
+        record_type="Production WIP",
+        product_code="PRD-01",
+        product_name="Part A",
+        product_description="Part A Description",
+        lot_number="LOT-001",
+        lot_segment_code="LOT-001-OP1-G12",
+        quantity_basis="Current WIP",
+        status="Queued",
+        process_code="OP2",
+        process_name="Machining",
+        plant_code="PLT-02",
+        plant_name="Plant Two",
+        current_location="Production WIP",
+        unit="pcs",
+        quantity=Decimal("7"),
+        reference_number="TR-001",
+    )
+
+    assert record["lot_number"] == "LOT-001"
+    assert record["lot_segment_code"] == "LOT-001-OP1-G12"
+    assert record["status"] == "Queued"
+    assert record["process_name"] == "Machining"
+    assert record["quantity"] == Decimal("7")
+    assert record["unit"] == "pcs"
+    assert record["storage_location_name"] == "-"
+
+
+def test_subcontract_tracking_row_keeps_input_and_expected_output_units_separate() -> None:
+    record = wip_tracking_row(
+        record_type="Subcontract WIP",
+        product_code="MAT-01",
+        product_name="Material A",
+        product_description="Material description",
+        lot_number="LOT-002",
+        lot_segment_code="LOT-002-OP1-G3",
+        quantity_basis="Input dispatched",
+        status="Partially Returned",
+        process_code="OP2",
+        process_name="Finishing",
+        plant_code="PLT-01",
+        plant_name="Plant One",
+        current_location="Vendor One",
+        unit="bar",
+        quantity=Decimal("1"),
+        reference_number="SCD-001",
+        open_output_quantity=Decimal("9"),
+        output_unit="pcs",
+    )
+
+    assert record["quantity"] == Decimal("1")
+    assert record["unit"] == "bar"
+    assert record["open_output_quantity"] == Decimal("9")
+    assert record["output_unit"] == "pcs"
 
 
 def test_product_stock_summary_keeps_units_separate_and_includes_zero_stock_products() -> None:

@@ -454,7 +454,7 @@ async def download_pdf(
     return Response(
         content=content,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="purchase-request-{record.request_number}.pdf"'},
+        headers={"Content-Disposition": f'inline; filename="purchase-request-{record.request_number}.pdf"'},
     )
 
 

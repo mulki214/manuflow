@@ -181,4 +181,4 @@ async def download_quotation_pdf(quotation_number: str, db: AsyncSession = Depen
     await current_access(db, current_user)
     quotation = await quotation_response(db, await get_quotation(db, quotation_number))
     content = quotation_pdf_bytes(quotation)
-    return StreamingResponse(iter([content]), media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="quotation-{quotation_number}.pdf"'})
+    return StreamingResponse(iter([content]), media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="quotation-{quotation_number}.pdf"'})

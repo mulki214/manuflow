@@ -31,9 +31,10 @@ class _ReportingPageState extends State<ReportingPage> {
     'delivered',
     'outstanding',
     'received',
+    'open_output_quantity',
   };
   static const _reports = {
-    'stock': 'Stock by Lot',
+    'stock': 'Stock & WIP by Lot',
     'product-stock': 'Product Stock Summary',
     'purchase-order': 'Purchase Order Outstanding',
     'sales-order-fulfillment': 'Sales Order Fulfillment',
@@ -127,19 +128,32 @@ class _ReportingPageState extends State<ReportingPage> {
     'product' || 'product_code' => 'Product Code',
     'product_name' => 'Product Name',
     'product_description' => 'Product Description',
+    'record_type' => 'Record Type',
+    'lot_number' => 'Lot Number',
+    'lot_segment_code' => 'Lot / Segment',
+    'quantity_basis' => 'Quantity Basis',
+    'status' => 'Current Status',
+    'process_code' => 'Process Code',
+    'process_name' => 'Current Process',
     'plant_code' => 'Plant Code',
     'plant_name' => 'Plant Name',
+    'current_location' => 'Current Location',
     'storage_location_code' => 'Storage Location Code',
     'storage_location_name' => 'Storage Location Name',
     'storage_location_description' => 'Storage Location Description',
+    'reference_number' => 'Reference Number',
     'stock_on_hand' => 'Stock On Hand',
     'active_lot_count' => 'Active Lots',
+    'open_output_quantity' => 'Open Output Quantity',
+    'output_unit' => 'Output Unit',
     _ => key.replaceAll('_', ' '),
   };
 
   String _displayValue(Map<String, dynamic> row, String key) {
     final value = row[key];
-    final unit = row['unit']?.toString();
+    final unit =
+        (key == 'open_output_quantity' ? row['output_unit'] : row['unit'])
+            ?.toString();
     if (unit != null && _quantityColumns.contains(key)) {
       return formatQuantity(value, unit);
     }

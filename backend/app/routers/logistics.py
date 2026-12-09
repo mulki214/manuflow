@@ -35,7 +35,7 @@ from app.models import (
     WipLotJob,
     WipLotStatus,
 )
-from app.module_permissions import resolve_department_membership
+from app.module_permissions import can_access_delivery, resolve_department_membership
 from app.operational_services import (
     WEIGHT_UNITS,
     display_quantity,
@@ -820,7 +820,7 @@ async def download_delivery_note_pdf(
     return Response(
         content=content,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="delivery-note-{safe_number}.pdf"'},
+        headers={"Content-Disposition": f'inline; filename="delivery-note-{safe_number}.pdf"'},
     )
 
 
@@ -894,8 +894,11 @@ async def reverse_delivery(
         raise HTTPException(status_code=404, detail="Delivery not found")
     if record.status not in {DeliveryStatus.dispatched, DeliveryStatus.delivered, DeliveryStatus.posted}:
         raise HTTPException(status_code=409, detail="Delivery has already been reversed")
-    if current_user.role.strip().lower() != "courier" and current_user.access_level.value != "administrator":
-        raise HTTPException(status_code=403, detail="Only Courier users can reverse Delivery")
+    if not can_access_delivery(current_user):
+        raise HTTPException(
+            status_code=403,
+            detail="Only Logistics couriers and administrators can reverse Delivery",
+        )
     issued_invoice_count = await db.scalar(
         select(func.count())
         .select_from(InvoiceItem)
