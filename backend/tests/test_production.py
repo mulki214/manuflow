@@ -3,6 +3,8 @@ from decimal import Decimal
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.dialects import postgresql
 
 from app.document_services import interplant_wip_delivery_note_pdf_bytes
 from app.middleware import is_production_path
@@ -18,7 +20,7 @@ from app.production_services import (
     validate_execution_quantities,
     validate_interplant_destination,
 )
-from app.routers.production import ensure_production_process_type
+from app.routers.production import ensure_production_process_type, wip_job_search_filter
 from app.routers.production import router as production_router
 from app.schemas import ProductProcessStandardCreate
 
@@ -38,6 +40,24 @@ def test_production_rejects_quality_process_type() -> None:
     with pytest.raises(HTTPException) as error:
         ensure_production_process_type(WipProcessType.quality)
     assert error.value.status_code == 422
+
+
+def test_wip_queue_search_includes_product_name_and_description_without_losing_existing_fields() -> None:
+    from app.models import WipLotJob
+
+    statement = select(WipLotJob).where(wip_job_search_filter(["boss", "lot 23"]))
+    sql = str(statement.compile(dialect=postgresql.dialect())).lower()
+    params = statement.compile(dialect=postgresql.dialect()).params
+
+    assert "products.part_name ilike" in sql
+    assert "products.description ilike" in sql
+    assert "wip_lot_jobs.product_code ilike" in sql
+    assert "wip_lot_jobs.lot_number ilike" in sql
+    assert "wip_lot_jobs.lot_segment_code ilike" in sql
+    assert "wip_lot_jobs.source_transfer_number ilike" in sql
+    assert " and " in sql
+    assert "%boss%" in params.values()
+    assert "%lot 23%" in params.values()
 
 
 def test_interplant_transfer_pdf_route_is_available() -> None:

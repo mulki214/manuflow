@@ -37,6 +37,7 @@ class WipProductionPage extends StatefulWidget {
 
 class _WipProductionPageState extends State<WipProductionPage> {
   final _search = TextEditingController();
+  final List<String> _wipSearchTags = [];
   _WipView _view = _WipView.queue;
   List<ProductionWipJobModel> _jobs = [];
   List<InterPlantWipTransferModel> _transfers = [];
@@ -99,7 +100,12 @@ class _WipProductionPageState extends State<WipProductionPage> {
       final query = [
         'page=$_page',
         'size=$_size',
-        if (term.isNotEmpty) 'search=${Uri.encodeQueryComponent(term)}',
+        if (_view == _WipView.queue)
+          ..._wipSearchTags.map(
+            (tag) => 'search_terms=${Uri.encodeQueryComponent(tag)}',
+          )
+        else if (term.isNotEmpty)
+          'search=${Uri.encodeQueryComponent(term)}',
         if (_plantCode != null) 'plant_code=$_plantCode',
         if (_view != _WipView.transfers && _processCode != null)
           'process_code=$_processCode',
@@ -154,6 +160,37 @@ class _WipProductionPageState extends State<WipProductionPage> {
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  void _addWipSearchTag(String value) {
+    final tag = value.trim();
+    if (tag.isEmpty) return;
+    if (_wipSearchTags.any(
+      (existing) => existing.toLowerCase() == tag.toLowerCase(),
+    )) {
+      _search.clear();
+      return;
+    }
+    if (_wipSearchTags.length >= 8) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('You can search with up to 8 terms.')),
+      );
+      return;
+    }
+    setState(() {
+      _wipSearchTags.add(tag);
+      _search.clear();
+      _page = 1;
+    });
+    _load();
+  }
+
+  void _removeWipSearchTag(String tag) {
+    setState(() {
+      _wipSearchTags.remove(tag);
+      _page = 1;
+    });
+    _load();
   }
 
   Future<void> _complete(ProductionWipJobModel job) async {
@@ -665,21 +702,25 @@ class _WipProductionPageState extends State<WipProductionPage> {
                 runSpacing: 10,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  SizedBox(
-                    width: 300,
-                    child: TextField(
-                      controller: _search,
-                      onSubmitted: (_) {
-                        _page = 1;
-                        _load();
-                      },
-                      decoration: const InputDecoration(
-                        prefixIcon: Icon(Icons.search),
-                        hintText: 'Search lot, segment, product, or number...',
-                        isDense: true,
+                  if (_view == _WipView.queue)
+                    _wipSearchField(desktop)
+                  else
+                    SizedBox(
+                      width: 300,
+                      child: TextField(
+                        controller: _search,
+                        onSubmitted: (_) {
+                          _page = 1;
+                          _load();
+                        },
+                        decoration: const InputDecoration(
+                          prefixIcon: Icon(Icons.search),
+                          hintText:
+                              'Search lot, segment, product, or number...',
+                          isDense: true,
+                        ),
                       ),
                     ),
-                  ),
                   _filterDropdown(
                     'Plant',
                     _plantCode,
@@ -731,6 +772,11 @@ class _WipProductionPageState extends State<WipProductionPage> {
                     ),
                   IconButton.filledTonal(
                     onPressed: () {
+                      if (_view == _WipView.queue &&
+                          _search.text.trim().isNotEmpty) {
+                        _addWipSearchTag(_search.text);
+                        return;
+                      }
                       _page = 1;
                       _load();
                     },
@@ -805,6 +851,53 @@ class _WipProductionPageState extends State<WipProductionPage> {
         label: const Text('Process Master'),
       ),
     ],
+  );
+
+  Widget _wipSearchField(bool desktop) => SizedBox(
+    width: desktop ? 420 : 300,
+    child: InputDecorator(
+      decoration: const InputDecoration(
+        prefixIcon: Icon(Icons.search),
+        isDense: true,
+        border: OutlineInputBorder(),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_wipSearchTags.isNotEmpty) ...[
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: _wipSearchTags
+                  .map(
+                    (tag) => InputChip(
+                      label: Text(tag),
+                      onDeleted: () => _removeWipSearchTag(tag),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  )
+                  .toList(),
+            ),
+            const SizedBox(height: 4),
+          ],
+          TextField(
+            controller: _search,
+            maxLength: 100,
+            onSubmitted: _addWipSearchTag,
+            decoration: InputDecoration(
+              hintText: _wipSearchTags.isEmpty
+                  ? 'Type a term and press Enter'
+                  : 'Add another search term',
+              border: InputBorder.none,
+              isDense: true,
+              contentPadding: EdgeInsets.zero,
+              counterText: '',
+            ),
+          ),
+        ],
+      ),
+    ),
   );
 
   void _changeView(Set<_WipView> value) {
