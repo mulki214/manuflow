@@ -3,7 +3,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -274,6 +274,25 @@ async def process_response(db: AsyncSession, record: WipProcess) -> WipProcessRe
     )
 
 
+def wip_job_search_filter(search_terms: list[str]):
+    return and_(
+        *[
+            or_(
+                WipLotJob.lot_number.ilike(f"%{term}%"),
+                WipLotJob.lot_segment_code.ilike(f"%{term}%"),
+                WipLotJob.source_transfer_number.ilike(f"%{term}%"),
+                WipLotJob.product_code.ilike(f"%{term}%"),
+                WipLotJob.product_code.in_(
+                    select(Product.code).where(
+                        or_(Product.part_name.ilike(f"%{term}%"), Product.description.ilike(f"%{term}%"))
+                    )
+                ),
+            )
+            for term in search_terms
+        ]
+    )
+
+
 async def job_response(db: AsyncSession, record: WipLotJob) -> ProductionWipJobResponse:
     process = await db.get(WipProcess, record.process_code) if record.process_code else None
     product = await db.get(Product, record.product_code)
@@ -481,6 +500,7 @@ async def list_wip_jobs(
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=100),
     search: str | None = None,
+    search_terms: list[str] = Query(default=[]),
     plant_code: str | None = None,
     process_code: str | None = None,
     job_status: WipLotStatus | None = Query(default=None, alias="status"),
@@ -490,16 +510,16 @@ async def list_wip_jobs(
 ) -> PaginatedProductionWipJobs:
     await current_access(db, current_user)
     filters = []
-    if search:
-        term = f"%{search.strip()}%"
-        filters.append(
-            or_(
-                WipLotJob.lot_number.ilike(term),
-                WipLotJob.lot_segment_code.ilike(term),
-                WipLotJob.source_transfer_number.ilike(term),
-                WipLotJob.product_code.ilike(term),
-            )
-        )
+    terms = [term.strip() for term in search_terms if term.strip()]
+    if search and search.strip():
+        terms.append(search.strip())
+    terms = list(dict.fromkeys(term.casefold() for term in terms))
+    if len(terms) > 8:
+        raise HTTPException(status_code=422, detail="A maximum of 8 WIP search terms is allowed")
+    if any(len(term) > 100 for term in terms):
+        raise HTTPException(status_code=422, detail="Each WIP search term must be 100 characters or fewer")
+    if terms:
+        filters.append(wip_job_search_filter(terms))
     if plant_code:
         filters.append(WipLotJob.plant_code == plant_code)
     if process_code:
