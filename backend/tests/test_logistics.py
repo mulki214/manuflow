@@ -276,6 +276,44 @@ def test_delivery_note_pdf_accepts_missing_customer_po_reference() -> None:
     assert document.startswith(b"%PDF")
 
 
+def test_delivery_note_pdf_uses_half_a4_landscape_and_continues_after_eight_lines() -> None:
+    from types import SimpleNamespace
+
+    lines = [
+        SimpleNamespace(
+            product_code=f"FG-{index:02}",
+            description=f"Product {index}",
+            lot_number=f"LOT-{index}",
+            quantity=index,
+            unit="pcs",
+        )
+        for index in range(1, 10)
+    ]
+    document = delivery_note_pdf_bytes(
+        SimpleNamespace(
+            delivery_number="DLV-TEST",
+            delivery_date=date(2026, 12, 10),
+            sales_order_number="SO-TEST",
+            customer_po_number="CUSTOMER-PO-TEST",
+            customer_name="Customer",
+            ship_to_name="Warehouse",
+            ship_to_address="Long customer address",
+            ship_to_contact="Receiver",
+            vehicle_number="B 1234 ABC",
+            transportation_name="Truck",
+            driver_name="Driver",
+            status_label="Dispatched",
+            notes="",
+            prepared_by_name="Warehouse Staff",
+            lines=lines,
+        )
+    )
+
+    assert document.startswith(b"%PDF")
+    assert b"/Count 2" in document
+    assert b"/MediaBox [ 0 0 595.2756 419.5276 ]" in document
+
+
 def test_delivery_batch_accepts_an_excess_reason() -> None:
     batch = DeliveryBatchCreate.model_validate(
         {
