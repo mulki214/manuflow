@@ -775,324 +775,312 @@ def sales_order_pdf_bytes(order: Any) -> bytes:
 
 
 def delivery_note_pdf_bytes(delivery: Any) -> bytes:
-    """Render a delivery note with the same A4 visual language as PO/SO."""
-    from reportlab.lib import colors
-    from reportlab.lib.enums import TA_CENTER
-    from reportlab.lib.pagesizes import A4
-    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
-    from reportlab.lib.units import mm
-    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table
-
-    stream = BytesIO()
-    document = SimpleDocTemplate(
-        stream,
-        pagesize=A4,
-        rightMargin=14 * mm,
-        leftMargin=14 * mm,
-        topMargin=12 * mm,
-        bottomMargin=12 * mm,
-        title=f"Delivery Note {delivery.delivery_number}",
-    )
-    styles = getSampleStyleSheet()
-    cell, label, header, _ = _pdf_styles(styles)
-    center = ParagraphStyle("delivery-center", parent=styles["Normal"], alignment=TA_CENTER)
-    story = [
-        Paragraph("<b>DELIVERY NOTE</b>", styles["Title"]),
-        Paragraph(f"<b>{delivery.delivery_number}</b>", center),
-        Spacer(1, 5 * mm),
-        _pdf_table(
-            document,
-            [
-                [
-                    "Delivery Date",
-                    delivery.delivery_date.strftime("%d/%m/%Y"),
-                    "Sales Order",
-                    delivery.sales_order_number,
-                ],
-                ["Customer PO", delivery.customer_po_number or "-", "Customer", delivery.customer_name],
-                ["Ship To", delivery.ship_to_name, "Contact", delivery.ship_to_contact],
-                [
-                    "Address",
-                    delivery.ship_to_address,
-                    "Vehicle",
-                    delivery.vehicle_number or "-",
-                ],
-                ["Transportation", delivery.transportation_name or "-", "Driver", delivery.driver_name or "-"],
-                ["Status", delivery.status_label, "", ""],
-            ],
-            [28 * mm, 55 * mm, 35 * mm, 60 * mm],
-            cell,
-            label_style=label,
-            metadata=True,
-        ),
-        Spacer(1, 5 * mm),
+    """Render the standard monochrome half-A4 landscape delivery note."""
+    details = [
+        ("Date / Status", f"{delivery.delivery_date.strftime('%d/%m/%Y')} / {delivery.status_label}"),
+        ("SO / Customer PO", f"{delivery.sales_order_number} / {delivery.customer_po_number or '-'}"),
+        ("Customer / Ship To", f"{delivery.customer_name} / {delivery.ship_to_name}"),
+        ("Address", delivery.ship_to_address),
+        ("Contact", delivery.ship_to_contact),
+        ("Vehicle / Carrier", f"{delivery.vehicle_number or '-'} / {delivery.transportation_name or '-'}"),
+        ("Driver", delivery.driver_name or "-"),
     ]
-    rows = [["No", "Product", "Description", "Lot", "Qty", "Unit"]]
-    for index, line in enumerate(delivery.lines, start=1):
-        rows.append(
-            [
-                index,
-                line.product_code,
-                line.description or "-",
-                line.lot_number,
-                format_document_quantity(line.quantity, line.unit),
-                "grams" if line.unit == "gram" else line.unit,
-            ]
-        )
-    story.append(
-        _pdf_table(
-            document,
-            rows,
-            [10 * mm, 27 * mm, 65 * mm, 27 * mm, 24 * mm, 17 * mm],
-            cell,
-            header_style=header,
-            numeric_columns=(4,),
-            repeat_rows=1,
-        )
-    )
-    if delivery.notes:
-        story.extend([Spacer(1, 4 * mm), Paragraph(f"<b>Notes:</b> {delivery.notes}", styles["BodyText"])])
-    story.extend(
-        [
-            Spacer(1, 10 * mm),
-            Table(
-                [
-                    [
-                        Paragraph("<b>Prepared By</b>", center),
-                        Paragraph("<b>Driver</b>", center),
-                        Paragraph("<b>Received By</b>", center),
-                    ],
-                    ["\n\n\n\n", "\n\n\n\n", "\n\n\n\n"],
-                    [
-                        Paragraph(delivery.prepared_by_name, center),
-                        Paragraph(delivery.driver_name or "-", center),
-                        Paragraph("Name / Signature / Date", center),
-                    ],
-                ],
-                colWidths=[55 * mm, 55 * mm, 55 * mm],
-                hAlign="CENTER",
-                style=[("GRID", (0, 0), (-1, -1), 0.3, colors.grey), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")],
+    lines = [
+        {
+            "product": f"{line.product_code} - {line.description or '-'}",
+            "lot": line.lot_number,
+            "quantity": (
+                f"{format_document_quantity(line.quantity, line.unit)} {'grams' if line.unit == 'gram' else line.unit}"
             ),
-        ]
+        }
+        for line in delivery.lines
+    ]
+    return _compact_delivery_note_pdf(
+        title="DELIVERY NOTE",
+        number=delivery.delivery_number,
+        details=details,
+        lines=lines,
+        signatures=[
+            ("Prepared By", delivery.prepared_by_name),
+            ("Driver", delivery.driver_name or "-"),
+            ("Received By", "Name / Signature / Date"),
+        ],
+        notes=delivery.notes,
     )
-    document.build(story)
-    return stream.getvalue()
 
 
 def interplant_wip_delivery_note_pdf_bytes(transfer: Any) -> bytes:
-    """Render a WIP plant-transfer note with optional customer PO reference."""
-    from reportlab.lib import colors
-    from reportlab.lib.enums import TA_CENTER
-    from reportlab.lib.pagesizes import A4
-    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
-    from reportlab.lib.units import mm
-    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table
-
-    stream = BytesIO()
-    document = SimpleDocTemplate(
-        stream,
-        pagesize=A4,
-        rightMargin=14 * mm,
-        leftMargin=14 * mm,
-        topMargin=12 * mm,
-        bottomMargin=12 * mm,
-        title=f"Inter-Plant Delivery Note {transfer.transfer_number}",
-    )
-    styles = getSampleStyleSheet()
-    cell, label, header, _ = _pdf_styles(styles)
-    center = ParagraphStyle("interplant-center", parent=styles["Normal"], alignment=TA_CENTER)
-    story = [
-        Paragraph("<b>INTER-PLANT DELIVERY NOTE</b>", styles["Title"]),
-        Paragraph(f"<b>{transfer.transfer_number}</b>", center),
-        Spacer(1, 5 * mm),
-        _pdf_table(
-            document,
-            [
-                [
-                    "Transfer Date",
-                    transfer.transfer_date.strftime("%d/%m/%Y"),
-                    "Customer PO",
-                    transfer.customer_po_number or "-",
-                ],
-                ["Product", transfer.product_name, "Product Code", transfer.product_code],
-                [
-                    "Description",
-                    transfer.description or "-",
-                    "Lot / Segment",
-                    f"{transfer.lot_number} / {transfer.lot_segment_code}",
-                ],
-                [
-                    "From Plant / OP",
-                    f"{transfer.source_plant_code} — {transfer.source_plant_name} / "
-                    f"{transfer.source_process_code} — {transfer.source_process_name}",
-                    "To Plant / OP",
-                    f"{transfer.destination_plant_code} — {transfer.destination_plant_name} / "
-                    f"{transfer.destination_process_code} — {transfer.destination_process_name}",
-                ],
-                [
-                    "Status",
-                    transfer.status_label,
-                    "Quantity",
-                    f"{format_document_quantity(transfer.quantity, transfer.unit)} {transfer.unit}",
-                ],
-                ["Dispatched By", transfer.dispatched_by_name, "Received By", transfer.received_by_name or "-"],
-            ],
-            [28 * mm, 55 * mm, 28 * mm, 67 * mm],
-            cell,
-            label_style=label,
-            metadata=True,
+    """Render an inter-plant WIP note using the shared delivery-note layout."""
+    details = [
+        ("Date", transfer.transfer_date.strftime("%d/%m/%Y")),
+        ("Transfer No.", transfer.transfer_number),
+        ("Customer PO", transfer.customer_po_number or "-"),
+        (
+            "From Plant / OP",
+            f"{transfer.source_plant_code} - {transfer.source_plant_name} / "
+            f"{transfer.source_process_code} - {transfer.source_process_name}",
         ),
+        (
+            "To Plant / OP",
+            f"{transfer.destination_plant_code} - {transfer.destination_plant_name} / "
+            f"{transfer.destination_process_code} - {transfer.destination_process_name}",
+        ),
+        ("Status", transfer.status_label),
     ]
-    if transfer.notes:
-        story.extend(
-            [Spacer(1, 4 * mm), Paragraph("<b>Notes:</b>", styles["Heading4"]), _pdf_text(transfer.notes, cell)]
-        )
-    story.extend(
-        [
-            Spacer(1, 10 * mm),
-            Table(
-                [
-                    [Paragraph("<b>Dispatched By</b>", center), Paragraph("<b>Received By</b>", center)],
-                    ["\n\n\n\n", "\n\n\n\n"],
-                    [
-                        Paragraph(transfer.dispatched_by_name, center),
-                        Paragraph(transfer.received_by_name or "Name / Signature / Date", center),
-                    ],
-                ],
-                colWidths=[82.5 * mm, 82.5 * mm],
-                hAlign="CENTER",
-                style=[("GRID", (0, 0), (-1, -1), 0.3, colors.grey), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")],
-            ),
-        ]
+    return _compact_delivery_note_pdf(
+        title="INTER-PLANT DELIVERY NOTE",
+        number=transfer.transfer_number,
+        details=details,
+        lines=[
+            {
+                "product": f"{transfer.product_code} - {transfer.product_name} - {transfer.description or '-'}",
+                "lot": f"{transfer.lot_number} / {transfer.lot_segment_code}",
+                "quantity": f"{format_document_quantity(transfer.quantity, transfer.unit)} {transfer.unit}",
+            }
+        ],
+        signatures=[
+            ("Dispatched By", transfer.dispatched_by_name),
+            ("Received By", transfer.received_by_name or "Name / Signature / Date"),
+        ],
+        notes=transfer.notes,
     )
-    document.build(story)
+
+
+def _compact_delivery_note_pdf(
+    *,
+    title: str,
+    number: str,
+    details: list[tuple[str, Any]],
+    lines: list[dict[str, str]],
+    signatures: list[tuple[str, str]],
+    notes: str | None = None,
+    creator_qr_payload: str | None = None,
+) -> bytes:
+    """Print one shared, monochrome A5-landscape delivery-note page per eight lines."""
+    from math import ceil
+
+    from reportlab.lib.pagesizes import A5, landscape
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+    from reportlab.pdfgen import canvas
+
+    page_width, page_height = landscape(A5)
+    margin = 20
+    content_width = page_width - 2 * margin
+    stream = BytesIO()
+    pdf = canvas.Canvas(stream, pagesize=(page_width, page_height), pageCompression=1)
+    pdf.setTitle(f"{title.title()} {number}")
+
+    def safe(value: Any) -> str:
+        return str(value if value not in (None, "") else "-").encode("cp1252", "replace").decode("cp1252")
+
+    def wrap(value: Any, max_width: float, font: str, font_size: float, max_lines: int = 2) -> list[str]:
+        text = safe(value)
+        words = text.split()
+        output: list[str] = []
+        current = ""
+        for word in words:
+            candidate = f"{current} {word}".strip()
+            if current and stringWidth(candidate, font, font_size) > max_width:
+                output.append(current)
+                current = word
+                if len(output) == max_lines:
+                    break
+            else:
+                current = candidate
+        if len(output) < max_lines and current:
+            output.append(current)
+        if len(output) == max_lines and " ".join(words) != " ".join(output):
+            last = output[-1]
+            while last and stringWidth(last + "...", font, font_size) > max_width:
+                last = last[:-1]
+            output[-1] = last.rstrip() + "..."
+        return output or ["-"]
+
+    def draw_wrapped(
+        value: Any, x: float, top: float, max_width: float, *, font: str, size: float, max_lines: int = 2
+    ) -> None:
+        pdf.setFont(font, size)
+        for line_index, text in enumerate(wrap(value, max_width, font, size, max_lines)):
+            pdf.drawString(x, top - size - line_index * (size + 1), text)
+
+    total_pages = max(1, ceil(len(lines) / 8))
+    for page_index in range(total_pages):
+        page_lines = lines[page_index * 8 : (page_index + 1) * 8]
+        pdf.setStrokeColorRGB(0, 0, 0)
+        pdf.setFillColorRGB(0, 0, 0)
+        pdf.setLineWidth(0.55)
+
+        # Plain text information block instead of the old metadata grid.
+        pdf.setFont("Helvetica-Bold", 12)
+        pdf.drawString(margin, page_height - 24, safe(title))
+        pdf.setFont("Helvetica-Bold", 8)
+        pdf.drawRightString(page_width - margin, page_height - 21, safe(number))
+        pdf.setFont("Helvetica", 7)
+        pdf.drawRightString(page_width - margin, page_height - 32, f"Page {page_index + 1} of {total_pages}")
+        pdf.line(margin, page_height - 39, page_width - margin, page_height - 39)
+
+        info_top = page_height - 46
+        pair_width = content_width / 2
+        label_width = 82
+        detail_rows = max(4, ceil(len(details) / 2))
+        row_heights: list[float] = []
+        for row_index in range(detail_rows):
+            max_value_lines = 1
+            for pair_index in range(2):
+                item_index = row_index * 2 + pair_index
+                if item_index < len(details):
+                    max_value_lines = max(
+                        max_value_lines,
+                        len(
+                            wrap(
+                                details[item_index][1],
+                                pair_width - label_width - 5,
+                                "Helvetica",
+                                7,
+                                max_lines=3,
+                            )
+                        ),
+                    )
+            row_heights.append(max(21, 5 + max_value_lines * 8))
+        row_tops: list[float] = []
+        running_top = info_top
+        for row_height in row_heights:
+            row_tops.append(running_top)
+            running_top -= row_height
+        for row_index in range(detail_rows):
+            y_top = row_tops[row_index]
+            for pair_index in range(2):
+                item_index = row_index * 2 + pair_index
+                if item_index >= len(details):
+                    continue
+                label_text, value = details[item_index]
+                x = margin + pair_index * pair_width
+                pdf.setFont("Helvetica-Bold", 7)
+                pdf.drawString(x, y_top - 7, safe(label_text).upper() + ":")
+                draw_wrapped(
+                    value, x + label_width, y_top, pair_width - label_width - 5, font="Helvetica", size=7, max_lines=3
+                )
+
+        table_top = running_top - 3
+        header_height = 15
+        row_height = 18
+        columns = [18, content_width - 196, 92, 86]
+        # Dot-matrix-friendly: white background, black rules, no colored fills.
+        x_positions = [margin]
+        for width in columns:
+            x_positions.append(x_positions[-1] + width)
+        pdf.setFont("Helvetica-Bold", 7.2)
+        headers = ["NO.", "PRODUCT / DESCRIPTION", "LOT / SEGMENT", "QTY / UNIT"]
+        pdf.rect(margin, table_top - header_height, content_width, header_height)
+        for column_index, heading in enumerate(headers):
+            draw_wrapped(
+                heading,
+                x_positions[column_index] + 3,
+                table_top - 3,
+                columns[column_index] - 6,
+                font="Helvetica-Bold",
+                size=7.2,
+                max_lines=1,
+            )
+        y = table_top - header_height
+        for line_index in range(8):
+            pdf.rect(margin, y - row_height, content_width, row_height)
+            if line_index < len(page_lines):
+                item = page_lines[line_index]
+                text_values = [
+                    str(page_index * 8 + line_index + 1),
+                    item.get("product", "-"),
+                    item.get("lot", "-"),
+                    item.get("quantity", "-"),
+                ]
+                for column_index, value in enumerate(text_values):
+                    draw_wrapped(
+                        value,
+                        x_positions[column_index] + 3,
+                        y - 2,
+                        columns[column_index] - 6,
+                        font="Helvetica",
+                        size=7.2,
+                        max_lines=2,
+                    )
+            y -= row_height
+        for x in x_positions[1:-1]:
+            pdf.line(x, table_top, x, y)
+
+        if notes:
+            pdf.setFont("Helvetica-Bold", 7)
+            pdf.drawString(margin, y - 10, "NOTES:")
+            draw_wrapped(notes, margin + 36, y - 4, content_width - 40, font="Helvetica", size=7, max_lines=1)
+
+        signature_top = 74
+        signature_width = content_width / len(signatures)
+        for index, (heading, signer) in enumerate(signatures):
+            x = margin + index * signature_width
+            pdf.rect(x, 20, signature_width, signature_top - 20)
+            pdf.setFont("Helvetica-Bold", 7)
+            pdf.drawCentredString(x + signature_width / 2, signature_top - 10, safe(heading).upper())
+            if creator_qr_payload and heading.lower() == "dispatched by":
+                import qrcode
+                from reportlab.lib.utils import ImageReader
+
+                qr_stream = BytesIO()
+                qrcode.make(creator_qr_payload).save(qr_stream, format="PNG")
+                qr_stream.seek(0)
+                pdf.drawImage(
+                    ImageReader(qr_stream),
+                    x + signature_width / 2 - 16,
+                    29,
+                    width=32,
+                    height=32,
+                    preserveAspectRatio=True,
+                    mask="auto",
+                )
+            else:
+                pdf.setFont("Helvetica", 7)
+                pdf.drawCentredString(x + signature_width / 2, 26, safe(signer))
+        pdf.showPage()
+
+    pdf.save()
     return stream.getvalue()
 
 
 def subcontract_dispatch_note_pdf_bytes(dispatch: Any) -> bytes:
-    """Render a source-to-subcontractor delivery note with a verifiable creator QR."""
-    import qrcode
-    from reportlab.lib.enums import TA_CENTER
-    from reportlab.lib.pagesizes import A4
-    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
-    from reportlab.lib.units import mm
-    from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Spacer, Table
-
-    stream = BytesIO()
-    document = SimpleDocTemplate(
-        stream,
-        pagesize=A4,
-        rightMargin=14 * mm,
-        leftMargin=14 * mm,
-        topMargin=12 * mm,
-        bottomMargin=12 * mm,
-        title=f"Subcontract Delivery Note {dispatch.dispatch_number}",
-    )
-    styles = getSampleStyleSheet()
-    cell, label, header, _ = _pdf_styles(styles)
-    center = ParagraphStyle("subcontract-delivery-center", parent=styles["Normal"], alignment=TA_CENTER)
+    """Render a subcontract dispatch using the shared monochrome delivery-note layout."""
     status = getattr(dispatch.status, "value", dispatch.status)
-    story = [
-        Paragraph("<b>SUBCONTRACT DELIVERY NOTE</b>", styles["Title"]),
-        Paragraph(f"<b>{escape(str(dispatch.dispatch_number))}</b>", center),
-        Spacer(1, 5 * mm),
-        _pdf_table(
-            document,
-            [
-                ["Dispatch Date", dispatch.dispatched_at.strftime("%d/%m/%Y %H:%M"), "Status", str(status).title()],
-                ["Purchase Order", dispatch.po_number, "Sales Order", dispatch.sales_order_number or "-"],
-                [
-                    "Subcontractor",
-                    f"{dispatch.subcontractor_code} — {dispatch.subcontractor_name}",
-                    "Contact",
-                    dispatch.subcontractor_contact or "-",
-                ],
-                ["Address", dispatch.subcontractor_address or "-", "Phone", dispatch.subcontractor_phone or "-"],
-                [
-                    "Delivery Plant",
-                    f"{dispatch.plant_code} — {dispatch.plant_name}",
-                    "Plant Address",
-                    dispatch.plant_address or "-",
-                ],
-            ],
-            [27 * mm, 68 * mm, 25 * mm, 55 * mm],
-            cell,
-            label_style=label,
-            metadata=True,
-        ),
-        Spacer(1, 5 * mm),
-    ]
-    rows = [["Source Product / Description", "Lot", "Process Route", "Qty Sent", "Expected Return"]]
-    source_description = escape(str(dispatch.source_product_description or "-"))
-    source_product_text = (
-        f"<b>{escape(str(dispatch.source_product_code))} — "
-        f"{escape(str(dispatch.source_product_name))}</b><br/>{source_description}"
-    )
     source_unit = "grams" if dispatch.unit == "gram" else dispatch.unit
     output_unit = "grams" if dispatch.expected_output_unit == "gram" else dispatch.expected_output_unit
-    sent_quantity = f"{format_document_quantity(dispatch.quantity, dispatch.unit)} {source_unit}"
-    return_quantity = (
-        f"{format_document_quantity(dispatch.expected_output_quantity, dispatch.expected_output_unit)} {output_unit}"
-    )
-    rows.append(
-        [
-            Paragraph(source_product_text, cell),
-            dispatch.lot_number,
-            f"{dispatch.source_process_name or 'Start'} → {dispatch.process_to_name}",
-            sent_quantity,
-            return_quantity,
-        ]
-    )
+    product = f"{dispatch.source_product_code} - {dispatch.source_product_name}"
     if dispatch.expected_product_code != dispatch.source_product_code:
-        expected_description = escape(str(dispatch.expected_product_description or "-"))
-        expected_product_text = (
-            f"Expected Product<br/><b>{escape(str(dispatch.expected_product_code))} — "
-            f"{escape(str(dispatch.expected_product_name))}</b><br/>{expected_description}"
-        )
-        rows.append(
-            [
-                Paragraph(expected_product_text, cell),
-                "",
-                "",
-                "",
-                "",
-            ]
-        )
-    story.append(
-        _pdf_table(
-            document,
-            rows,
-            [55 * mm, 27 * mm, 39 * mm, 29 * mm, 25 * mm],
-            cell,
-            header_style=header,
-            repeat_rows=1,
-        )
+        product += f"; expected output: {dispatch.expected_product_code} - {dispatch.expected_product_name}"
+    return _compact_delivery_note_pdf(
+        title="SUBCONTRACT DELIVERY NOTE",
+        number=dispatch.dispatch_number,
+        details=[
+            ("Dispatch Date / Status", f"{dispatch.dispatched_at.strftime('%d/%m/%Y %H:%M')} / {str(status).title()}"),
+            ("Purchase Order", dispatch.po_number),
+            ("Sales Order", dispatch.sales_order_number or "-"),
+            ("Subcontractor", f"{dispatch.subcontractor_code} - {dispatch.subcontractor_name}"),
+            ("Contact / Phone", f"{dispatch.subcontractor_contact or '-'} / {dispatch.subcontractor_phone or '-'}"),
+            ("Address", dispatch.subcontractor_address or "-"),
+            ("Delivery Plant", f"{dispatch.plant_code} - {dispatch.plant_name}; {dispatch.plant_address or '-'}"),
+            ("Process Route", f"{dispatch.source_process_name or 'Start'} > {dispatch.process_to_name}"),
+        ],
+        lines=[
+            {
+                "product": product,
+                "lot": dispatch.lot_number,
+                "quantity": (
+                    f"Sent {format_document_quantity(dispatch.quantity, dispatch.unit)} {source_unit}; "
+                    "Return "
+                    f"{format_document_quantity(dispatch.expected_output_quantity, dispatch.expected_output_unit)} "
+                    f"{output_unit}"
+                ),
+            }
+        ],
+        signatures=[
+            ("Received By (Subcontractor)", "Name / Signature / Date"),
+            ("Dispatched By", dispatch.dispatched_by_name),
+        ],
+        notes=dispatch.notes,
+        creator_qr_payload=dispatch.creator_qr_payload,
     )
-    if dispatch.notes:
-        story.extend(
-            [Spacer(1, 4 * mm), Paragraph("<b>Notes</b>", styles["Heading4"]), _pdf_text(dispatch.notes, cell)]
-        )
-    qr_stream = BytesIO()
-    qrcode.make(dispatch.creator_qr_payload).save(qr_stream, format="PNG")
-    qr_stream.seek(0)
-    creator_qr = Image(qr_stream, width=25 * mm, height=25 * mm)
-    story.extend(
-        [
-            Spacer(1, 12 * mm),
-            Table(
-                [
-                    [
-                        Paragraph("<b>Received By (Subcontractor)</b>", center),
-                        Paragraph("<b>Dispatched By</b>", center),
-                    ],
-                    [Spacer(1, 27 * mm), creator_qr],
-                    [Paragraph("Name / Signature / Date", center), _pdf_text(dispatch.dispatched_by_name, center)],
-                ],
-                colWidths=[78 * mm, 78 * mm],
-                hAlign="CENTER",
-                style=[("ALIGN", (0, 0), (-1, -1), "CENTER"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")],
-            ),
-        ]
-    )
-    document.build(story)
-    return stream.getvalue()
