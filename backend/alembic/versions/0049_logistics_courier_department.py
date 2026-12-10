@@ -1,6 +1,6 @@
 """Add the Logistics / Courier system department and assign existing couriers.
 
-Revision ID: 0049_logistics_courier_department
+Revision ID: 0049_courier_dept
 Revises: 0048_product_suppliers
 """
 
@@ -10,7 +10,7 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0049_logistics_courier_department"
+revision: str = "0049_courier_dept"
 down_revision: str | None = "0048_product_suppliers"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
