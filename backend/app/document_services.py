@@ -846,6 +846,17 @@ def interplant_wip_delivery_note_pdf_bytes(transfer: Any) -> bytes:
     )
 
 
+def _delivery_note_sheets(
+    lines: list[dict[str, str]], lines_per_slip: int = 8
+) -> list[tuple[list[dict[str, str]], list[dict[str, str]] | None]]:
+    """Group lines into two half-page slips per sheet; leave an unused half blank."""
+    line_groups = [lines[index : index + lines_per_slip] for index in range(0, len(lines), lines_per_slip)] or [[]]
+    return [
+        (line_groups[index], line_groups[index + 1] if index + 1 < len(line_groups) else None)
+        for index in range(0, len(line_groups), 2)
+    ]
+
+
 def _compact_delivery_note_pdf(
     *,
     title: str,
@@ -856,18 +867,21 @@ def _compact_delivery_note_pdf(
     notes: str | None = None,
     creator_qr_payload: str | None = None,
 ) -> bytes:
-    """Print one shared, monochrome A5-landscape delivery-note page per eight lines."""
+    """Print up to two monochrome half-page delivery notes on portrait A4 sheets."""
     from math import ceil
 
-    from reportlab.lib.pagesizes import A5, landscape
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.units import mm
     from reportlab.pdfbase.pdfmetrics import stringWidth
     from reportlab.pdfgen import canvas
 
-    page_width, page_height = landscape(A5)
-    margin = 20
+    page_width, sheet_height = A4
+    slip_height = sheet_height / 2
+    # Keep all content well inside continuous-form tractor-feed sprocket zones.
+    margin = 25 * mm
     content_width = page_width - 2 * margin
     stream = BytesIO()
-    pdf = canvas.Canvas(stream, pagesize=(page_width, page_height), pageCompression=1)
+    pdf = canvas.Canvas(stream, pagesize=(page_width, sheet_height), pageCompression=1)
     pdf.setTitle(f"{title.title()} {number}")
 
     def safe(value: Any) -> str:
@@ -903,23 +917,33 @@ def _compact_delivery_note_pdf(
         for line_index, text in enumerate(wrap(value, max_width, font, size, max_lines)):
             pdf.drawString(x, top - size - line_index * (size + 1), text)
 
-    total_pages = max(1, ceil(len(lines) / 8))
-    for page_index in range(total_pages):
-        page_lines = lines[page_index * 8 : (page_index + 1) * 8]
+    sheets = _delivery_note_sheets(lines)
+    total_pages = sum(1 + (1 if second_slip is not None else 0) for _, second_slip in sheets)
+    total_sheets = len(sheets)
+
+    def draw_slip(page_index: int, page_lines: list[dict[str, str]], slot_index: int) -> None:
+        # Draw using a half-page local coordinate system. The upper slip's
+        # origin is moved to the A4 midpoint; the lower slip starts at y=0.
+        pdf.saveState()
+        pdf.translate(0, slip_height if slot_index == 0 else 0)
         pdf.setStrokeColorRGB(0, 0, 0)
         pdf.setFillColorRGB(0, 0, 0)
         pdf.setLineWidth(0.55)
 
         # Plain text information block instead of the old metadata grid.
         pdf.setFont("Helvetica-Bold", 12)
-        pdf.drawString(margin, page_height - 24, safe(title))
+        pdf.drawString(margin, slip_height - 24, safe(title))
         pdf.setFont("Helvetica-Bold", 8)
-        pdf.drawRightString(page_width - margin, page_height - 21, safe(number))
+        pdf.drawRightString(page_width - margin, slip_height - 21, safe(number))
         pdf.setFont("Helvetica", 7)
-        pdf.drawRightString(page_width - margin, page_height - 32, f"Page {page_index + 1} of {total_pages}")
-        pdf.line(margin, page_height - 39, page_width - margin, page_height - 39)
+        pdf.drawRightString(
+            page_width - margin,
+            slip_height - 32,
+            f"Page {page_index + 1} of {total_pages} / Sheet {page_index // 2 + 1} of {total_sheets}",
+        )
+        pdf.line(margin, slip_height - 39, page_width - margin, slip_height - 39)
 
-        info_top = page_height - 46
+        info_top = slip_height - 46
         pair_width = content_width / 2
         label_width = 82
         detail_rows = max(4, ceil(len(details) / 2))
@@ -1038,6 +1062,22 @@ def _compact_delivery_note_pdf(
             else:
                 pdf.setFont("Helvetica", 7)
                 pdf.drawCentredString(x + signature_width / 2, 26, safe(signer))
+        pdf.restoreState()
+
+    page_index = 0
+    for first_slip, second_slip in sheets:
+        draw_slip(page_index, first_slip, slot_index=0)
+        page_index += 1
+        if second_slip is not None:
+            # A light monochrome separator marks the two printable halves.
+            pdf.saveState()
+            pdf.setStrokeColorRGB(0.45, 0.45, 0.45)
+            pdf.setDash(1, 2)
+            pdf.setLineWidth(0.4)
+            pdf.line(margin, slip_height, page_width - margin, slip_height)
+            pdf.restoreState()
+            draw_slip(page_index, second_slip, slot_index=1)
+            page_index += 1
         pdf.showPage()
 
     pdf.save()
