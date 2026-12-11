@@ -276,7 +276,7 @@ def test_delivery_note_pdf_accepts_missing_customer_po_reference() -> None:
     assert document.startswith(b"%PDF")
 
 
-def test_delivery_note_pdf_uses_half_a4_landscape_and_continues_after_eight_lines() -> None:
+def test_delivery_note_pdf_uses_portrait_a4_and_places_two_slips_on_one_sheet() -> None:
     from types import SimpleNamespace
 
     lines = [
@@ -310,8 +310,58 @@ def test_delivery_note_pdf_uses_half_a4_landscape_and_continues_after_eight_line
     )
 
     assert document.startswith(b"%PDF")
+    # Nine products make two half-page slips, but still fit on one A4 sheet.
+    assert b"/Count 1" in document
+    assert b"/MediaBox [ 0 0 595.2756 841.8898 ]" in document
+
+
+def test_delivery_note_pdf_leaves_lower_half_blank_when_only_one_slip_is_needed() -> None:
+    from app.document_services import _delivery_note_sheets
+
+    lines = [{"product": f"Product {index}", "lot": f"LOT-{index}", "quantity": "1 pcs"} for index in range(1, 9)]
+
+    sheets = _delivery_note_sheets(lines)
+
+    assert len(sheets) == 1
+    assert len(sheets[0][0]) == 8
+    assert sheets[0][1] is None
+
+
+def test_delivery_note_pdf_starts_a_second_sheet_after_sixteen_products() -> None:
+    from types import SimpleNamespace
+
+    lines = [
+        SimpleNamespace(
+            product_code=f"FG-{index:02}",
+            description=f"Product {index}",
+            lot_number=f"LOT-{index}",
+            quantity=index,
+            unit="pcs",
+        )
+        for index in range(1, 18)
+    ]
+    document = delivery_note_pdf_bytes(
+        SimpleNamespace(
+            delivery_number="DLV-TEST-17",
+            delivery_date=date(2026, 12, 10),
+            sales_order_number="SO-TEST",
+            customer_po_number="CUSTOMER-PO-TEST",
+            customer_name="Customer",
+            ship_to_name="Warehouse",
+            ship_to_address="Long customer address",
+            ship_to_contact="Receiver",
+            vehicle_number="B 1234 ABC",
+            transportation_name="Truck",
+            driver_name="Driver",
+            status_label="Dispatched",
+            notes="",
+            prepared_by_name="Warehouse Staff",
+            lines=lines,
+        )
+    )
+
+    # 17 products form three slips (8 + 8 + 1) across two physical A4 sheets.
     assert b"/Count 2" in document
-    assert b"/MediaBox [ 0 0 595.2756 419.5276 ]" in document
 
 
 def test_delivery_batch_accepts_an_excess_reason() -> None:
