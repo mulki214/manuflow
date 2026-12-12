@@ -316,6 +316,9 @@ def test_delivery_note_pdf_uses_portrait_a4_and_places_two_slips_on_one_sheet() 
 
 
 def test_compact_delivery_note_pdf_uses_dot_matrix_readable_typography(monkeypatch) -> None:
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.units import mm
+    from reportlab.pdfbase.pdfmetrics import stringWidth
     from reportlab.pdfgen import canvas as reportlab_canvas
 
     from app.document_services import _compact_delivery_note_pdf
@@ -323,6 +326,11 @@ def test_compact_delivery_note_pdf_uses_dot_matrix_readable_typography(monkeypat
     original_canvas = reportlab_canvas.Canvas
     font_sizes: list[float] = []
     line_widths: list[float] = []
+    drawn_strings: list[str] = []
+    positioned_strings: list[tuple[float, str]] = []
+    vertical_strings: list[tuple[float, str]] = []
+    centered_strings: list[tuple[float, str]] = []
+    rectangles: list[tuple[float, float, float, float]] = []
 
     class TrackingCanvas:
         def __init__(self, *args, **kwargs) -> None:
@@ -339,6 +347,20 @@ def test_compact_delivery_note_pdf_uses_dot_matrix_readable_typography(monkeypat
             line_widths.append(line_width)
             return self._canvas.setLineWidth(line_width)
 
+        def drawString(self, x, y, text, *args, **kwargs):
+            drawn_strings.append(text)
+            positioned_strings.append((x, text))
+            vertical_strings.append((y, text))
+            return self._canvas.drawString(x, y, text, *args, **kwargs)
+
+        def drawCentredString(self, x, y, text, *args, **kwargs):
+            centered_strings.append((y, text))
+            return self._canvas.drawCentredString(x, y, text, *args, **kwargs)
+
+        def rect(self, x, y, width, height, *args, **kwargs):
+            rectangles.append((x, y, width, height))
+            return self._canvas.rect(x, y, width, height, *args, **kwargs)
+
     monkeypatch.setattr(reportlab_canvas, "Canvas", TrackingCanvas)
     document = _compact_delivery_note_pdf(
         title="DELIVERY NOTE",
@@ -347,7 +369,11 @@ def test_compact_delivery_note_pdf_uses_dot_matrix_readable_typography(monkeypat
             ("Date / Status", "12/12/2026 / Dispatched"),
             ("SO / Customer PO", "SO-001 / CUSTOMER-PO-001"),
             ("Customer / Ship To", "Customer Name / Receiving Warehouse"),
-            ("Address", "A long address that should wrap within the sprocket-safe content area"),
+            (
+                "Address",
+                "A long address that should wrap across the full available width without shortening any part "
+                "including the final postal code 41361 FULL ADDRESS END",
+            ),
             ("Contact", "Receiver Name"),
             ("Vehicle / Carrier", "B 1234 ABC / Truck"),
             ("Driver", "Driver Name"),
@@ -366,9 +392,23 @@ def test_compact_delivery_note_pdf_uses_dot_matrix_readable_typography(monkeypat
 
     assert document.startswith(b"%PDF")
     assert 14 in font_sizes  # Larger bold document title.
-    assert 8.5 in font_sizes  # Readable table headers and product values.
-    assert 8 in font_sizes  # Readable metadata, notes, and signature labels.
+    assert 10 in font_sizes  # Larger table type, with content-fit row heights.
     assert 0.8 in line_widths  # Stronger rules for continuous-form printing.
+    assert "NO." in drawn_strings
+    assert "QTY" in drawn_strings
+    assert "UNIT" in drawn_strings
+    assert "PCS" in drawn_strings
+    assert not any(text == "..." for text in drawn_strings)
+    assert "41361 FULL ADDRESS END" in " ".join(drawn_strings)
+    customer_label_x = next(x for x, text in positioned_strings if text == "CUSTOMER / SHIP TO:")
+    customer_value_x = next(x for x, text in positioned_strings if text.startswith("Customer Name"))
+    assert customer_value_x >= customer_label_x + stringWidth("CUSTOMER / SHIP TO:", "Helvetica-Bold", 8)
+    notes_y = next(y for y, text in vertical_strings if text == "NOTES:")
+    signature_title_y = next(y for y, text in centered_strings if text == "PREPARED BY")
+    assert notes_y > signature_title_y + 10
+    table_x, _, table_width, _ = rectangles[0]
+    assert abs(table_x - 8.5 * mm) < 0.1
+    assert abs(table_x + table_width - (A4[0] - 10.5 * mm)) < 0.1
 
 
 def test_delivery_note_pdf_leaves_lower_half_blank_when_only_one_slip_is_needed() -> None:
