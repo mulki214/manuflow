@@ -889,21 +889,39 @@ def _compact_delivery_note_pdf(
 
     def wrap(value: Any, max_width: float, font: str, font_size: float, max_lines: int = 2) -> list[str]:
         text = safe(value)
-        words = text.split()
+        # Split exceptionally long codes/lot numbers too; whitespace-only
+        # wrapping lets a single unbroken value escape its table column.
+        words: list[tuple[str, bool]] = []
+        for word in text.split():
+            fragments: list[str] = []
+            remaining = word
+            while stringWidth(remaining, font, font_size) > max_width:
+                split_at = len(remaining) - 1
+                while split_at > 1 and stringWidth(remaining[:split_at], font, font_size) > max_width:
+                    split_at -= 1
+                fragments.append(remaining[:split_at])
+                remaining = remaining[split_at:]
+            fragments.append(remaining)
+            words.extend((fragment, bool(words) if index == 0 else False) for index, fragment in enumerate(fragments))
+
         output: list[str] = []
         current = ""
-        for word in words:
-            candidate = f"{current} {word}".strip()
+        truncated = False
+        for word, needs_space in words:
+            candidate = f"{current}{' ' if current and needs_space else ''}{word}"
             if current and stringWidth(candidate, font, font_size) > max_width:
                 output.append(current)
                 current = word
-                if len(output) == max_lines:
+                if len(output) >= max_lines:
+                    truncated = True
                     break
             else:
                 current = candidate
         if len(output) < max_lines and current:
             output.append(current)
-        if len(output) == max_lines and " ".join(words) != " ".join(output):
+        elif current:
+            truncated = True
+        if truncated and output:
             last = output[-1]
             while last and stringWidth(last + "...", font, font_size) > max_width:
                 last = last[:-1]
@@ -928,22 +946,25 @@ def _compact_delivery_note_pdf(
         pdf.translate(0, slip_height if slot_index == 0 else 0)
         pdf.setStrokeColorRGB(0, 0, 0)
         pdf.setFillColorRGB(0, 0, 0)
-        pdf.setLineWidth(0.55)
+        # Dot-matrix output loses thin rules and small regular text. Keep the
+        # content monochrome and vector-based, but use stronger rules and
+        # larger type so it survives continuous-form printing.
+        pdf.setLineWidth(0.8)
 
         # Plain text information block instead of the old metadata grid.
-        pdf.setFont("Helvetica-Bold", 12)
-        pdf.drawString(margin, slip_height - 24, safe(title))
+        pdf.setFont("Helvetica-Bold", 14)
+        pdf.drawString(margin, slip_height - 25, safe(title))
+        pdf.setFont("Helvetica-Bold", 9)
+        pdf.drawRightString(page_width - margin, slip_height - 22, safe(number))
         pdf.setFont("Helvetica-Bold", 8)
-        pdf.drawRightString(page_width - margin, slip_height - 21, safe(number))
-        pdf.setFont("Helvetica", 7)
         pdf.drawRightString(
             page_width - margin,
-            slip_height - 32,
+            slip_height - 34,
             f"Page {page_index + 1} of {total_pages} / Sheet {page_index // 2 + 1} of {total_sheets}",
         )
-        pdf.line(margin, slip_height - 39, page_width - margin, slip_height - 39)
+        pdf.line(margin, slip_height - 42, page_width - margin, slip_height - 42)
 
-        info_top = slip_height - 46
+        info_top = slip_height - 49
         pair_width = content_width / 2
         label_width = 82
         detail_rows = max(4, ceil(len(details) / 2))
@@ -959,13 +980,13 @@ def _compact_delivery_note_pdf(
                             wrap(
                                 details[item_index][1],
                                 pair_width - label_width - 5,
-                                "Helvetica",
-                                7,
-                                max_lines=3,
+                                "Helvetica-Bold",
+                                8,
+                                max_lines=2,
                             )
                         ),
                     )
-            row_heights.append(max(21, 5 + max_value_lines * 8))
+            row_heights.append(max(23, 5 + max_value_lines * 9.5))
         row_tops: list[float] = []
         running_top = info_top
         for row_height in row_heights:
@@ -979,21 +1000,27 @@ def _compact_delivery_note_pdf(
                     continue
                 label_text, value = details[item_index]
                 x = margin + pair_index * pair_width
-                pdf.setFont("Helvetica-Bold", 7)
-                pdf.drawString(x, y_top - 7, safe(label_text).upper() + ":")
+                pdf.setFont("Helvetica-Bold", 8)
+                pdf.drawString(x, y_top - 8, safe(label_text).upper() + ":")
                 draw_wrapped(
-                    value, x + label_width, y_top, pair_width - label_width - 5, font="Helvetica", size=7, max_lines=3
+                    value,
+                    x + label_width,
+                    y_top,
+                    pair_width - label_width - 5,
+                    font="Helvetica-Bold",
+                    size=8,
+                    max_lines=2,
                 )
 
         table_top = running_top - 3
-        header_height = 15
-        row_height = 18
+        header_height = 18
+        row_height = 20
         columns = [18, content_width - 196, 92, 86]
         # Dot-matrix-friendly: white background, black rules, no colored fills.
         x_positions = [margin]
         for width in columns:
             x_positions.append(x_positions[-1] + width)
-        pdf.setFont("Helvetica-Bold", 7.2)
+        pdf.setFont("Helvetica-Bold", 8.5)
         headers = ["NO.", "PRODUCT / DESCRIPTION", "LOT / SEGMENT", "QTY / UNIT"]
         pdf.rect(margin, table_top - header_height, content_width, header_height)
         for column_index, heading in enumerate(headers):
@@ -1003,7 +1030,7 @@ def _compact_delivery_note_pdf(
                 table_top - 3,
                 columns[column_index] - 6,
                 font="Helvetica-Bold",
-                size=7.2,
+                size=8.5,
                 max_lines=1,
             )
         y = table_top - header_height
@@ -1023,8 +1050,8 @@ def _compact_delivery_note_pdf(
                         x_positions[column_index] + 3,
                         y - 2,
                         columns[column_index] - 6,
-                        font="Helvetica",
-                        size=7.2,
+                        font="Helvetica-Bold",
+                        size=8.5,
                         max_lines=2,
                     )
             y -= row_height
@@ -1032,17 +1059,17 @@ def _compact_delivery_note_pdf(
             pdf.line(x, table_top, x, y)
 
         if notes:
-            pdf.setFont("Helvetica-Bold", 7)
+            pdf.setFont("Helvetica-Bold", 8)
             pdf.drawString(margin, y - 10, "NOTES:")
-            draw_wrapped(notes, margin + 36, y - 4, content_width - 40, font="Helvetica", size=7, max_lines=1)
+            draw_wrapped(notes, margin + 42, y - 4, content_width - 46, font="Helvetica-Bold", size=8, max_lines=1)
 
         signature_top = 74
         signature_width = content_width / len(signatures)
         for index, (heading, signer) in enumerate(signatures):
             x = margin + index * signature_width
             pdf.rect(x, 20, signature_width, signature_top - 20)
-            pdf.setFont("Helvetica-Bold", 7)
-            pdf.drawCentredString(x + signature_width / 2, signature_top - 10, safe(heading).upper())
+            pdf.setFont("Helvetica-Bold", 8)
+            pdf.drawCentredString(x + signature_width / 2, signature_top - 11, safe(heading).upper())
             if creator_qr_payload and heading.lower() == "dispatched by":
                 import qrcode
                 from reportlab.lib.utils import ImageReader
@@ -1060,7 +1087,7 @@ def _compact_delivery_note_pdf(
                     mask="auto",
                 )
             else:
-                pdf.setFont("Helvetica", 7)
+                pdf.setFont("Helvetica-Bold", 8)
                 pdf.drawCentredString(x + signature_width / 2, 26, safe(signer))
         pdf.restoreState()
 
@@ -1073,7 +1100,7 @@ def _compact_delivery_note_pdf(
             pdf.saveState()
             pdf.setStrokeColorRGB(0.45, 0.45, 0.45)
             pdf.setDash(1, 2)
-            pdf.setLineWidth(0.4)
+            pdf.setLineWidth(0.5)
             pdf.line(margin, slip_height, page_width - margin, slip_height)
             pdf.restoreState()
             draw_slip(page_index, second_slip, slot_index=1)
