@@ -276,6 +276,47 @@ def test_delivery_note_pdf_accepts_missing_customer_po_reference() -> None:
     assert document.startswith(b"%PDF")
 
 
+def test_delivery_note_metadata_places_so_customer_po_and_vehicle_on_right(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    captured: dict[str, object] = {}
+
+    def capture_layout(**kwargs):
+        captured.update(kwargs)
+        return b"%PDF sample"
+
+    monkeypatch.setattr("app.document_services._compact_delivery_note_pdf", capture_layout)
+    delivery_note_pdf_bytes(
+        SimpleNamespace(
+            delivery_number="DLV-TEST",
+            delivery_date=date(2026, 8, 21),
+            sales_order_number="SO-001",
+            customer_po_number="CPO-001",
+            customer_name="Customer A",
+            ship_to_name="Customer Warehouse",
+            ship_to_address="Industrial Estate",
+            ship_to_contact="Receiver",
+            vehicle_number="B 1234 ABC",
+            transportation_name="Truck",
+            driver_name="Driver A",
+            status_label="Dispatched",
+            notes="",
+            prepared_by_name="Warehouse Staff",
+            lines=[],
+        )
+    )
+
+    details = captured["details"]
+    assert details[:6] == [
+        ("Date / Status", "21/08/2026 / Dispatched"),
+        ("Customer PO", "CPO-001"),
+        ("Contact", "Receiver"),
+        ("SO", "SO-001"),
+        ("Driver", "Driver A"),
+        ("Vehicle / Carrier", "B 1234 ABC / Truck"),
+    ]
+
+
 def test_delivery_note_pdf_uses_portrait_a4_and_places_two_slips_on_one_sheet() -> None:
     from types import SimpleNamespace
 

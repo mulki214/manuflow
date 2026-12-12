@@ -778,12 +778,13 @@ def delivery_note_pdf_bytes(delivery: Any) -> bytes:
     """Render the standard monochrome half-A4 landscape delivery note."""
     details = [
         ("Date / Status", f"{delivery.delivery_date.strftime('%d/%m/%Y')} / {delivery.status_label}"),
-        ("SO / Customer PO", f"{delivery.sales_order_number} / {delivery.customer_po_number or '-'}"),
+        ("Customer PO", delivery.customer_po_number or "-"),
+        ("Contact", delivery.ship_to_contact),
+        ("SO", delivery.sales_order_number),
+        ("Driver", delivery.driver_name or "-"),
+        ("Vehicle / Carrier", f"{delivery.vehicle_number or '-'} / {delivery.transportation_name or '-'}"),
         ("Customer / Ship To", f"{delivery.customer_name} / {delivery.ship_to_name}"),
         ("Address", delivery.ship_to_address),
-        ("Contact", delivery.ship_to_contact),
-        ("Vehicle / Carrier", f"{delivery.vehicle_number or '-'} / {delivery.transportation_name or '-'}"),
-        ("Driver", delivery.driver_name or "-"),
     ]
     lines = [
         {
