@@ -315,6 +315,62 @@ def test_delivery_note_pdf_uses_portrait_a4_and_places_two_slips_on_one_sheet() 
     assert b"/MediaBox [ 0 0 595.2756 841.8898 ]" in document
 
 
+def test_compact_delivery_note_pdf_uses_dot_matrix_readable_typography(monkeypatch) -> None:
+    from reportlab.pdfgen import canvas as reportlab_canvas
+
+    from app.document_services import _compact_delivery_note_pdf
+
+    original_canvas = reportlab_canvas.Canvas
+    font_sizes: list[float] = []
+    line_widths: list[float] = []
+
+    class TrackingCanvas:
+        def __init__(self, *args, **kwargs) -> None:
+            self._canvas = original_canvas(*args, **kwargs)
+
+        def __getattr__(self, name):
+            return getattr(self._canvas, name)
+
+        def setFont(self, font_name, font_size, *args, **kwargs):
+            font_sizes.append(font_size)
+            return self._canvas.setFont(font_name, font_size, *args, **kwargs)
+
+        def setLineWidth(self, line_width):
+            line_widths.append(line_width)
+            return self._canvas.setLineWidth(line_width)
+
+    monkeypatch.setattr(reportlab_canvas, "Canvas", TrackingCanvas)
+    document = _compact_delivery_note_pdf(
+        title="DELIVERY NOTE",
+        number="DLV-TEST",
+        details=[
+            ("Date / Status", "12/12/2026 / Dispatched"),
+            ("SO / Customer PO", "SO-001 / CUSTOMER-PO-001"),
+            ("Customer / Ship To", "Customer Name / Receiving Warehouse"),
+            ("Address", "A long address that should wrap within the sprocket-safe content area"),
+            ("Contact", "Receiver Name"),
+            ("Vehicle / Carrier", "B 1234 ABC / Truck"),
+            ("Driver", "Driver Name"),
+        ],
+        lines=[
+            {
+                "product": f"Product {index} - Long description",
+                "lot": f"LOT-{index}-WITH-AN-UNBROKEN-LONG-SEGMENT-00000000000000000000",
+                "quantity": "10 pcs",
+            }
+            for index in range(1, 9)
+        ],
+        signatures=[("Prepared By", "Staff"), ("Driver", "Driver"), ("Received By", "Name / Signature / Date")],
+        notes="Dot-matrix readability test",
+    )
+
+    assert document.startswith(b"%PDF")
+    assert 14 in font_sizes  # Larger bold document title.
+    assert 8.5 in font_sizes  # Readable table headers and product values.
+    assert 8 in font_sizes  # Readable metadata, notes, and signature labels.
+    assert 0.8 in line_widths  # Stronger rules for continuous-form printing.
+
+
 def test_delivery_note_pdf_leaves_lower_half_blank_when_only_one_slip_is_needed() -> None:
     from app.document_services import _delivery_note_sheets
 
