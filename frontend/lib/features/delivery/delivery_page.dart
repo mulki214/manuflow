@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:file_saver/file_saver.dart';
 
 import '../../core/api_client.dart';
 import '../../shared/app_module_scaffold.dart';
 import '../../shared/app_sidebar.dart' show AppModule;
 import '../../shared/mobile_product_scanner.dart';
+import '../../shared/pdf_preview.dart';
 import '../../shared/searchable_select_field.dart';
 import '../../shared/select_option_labels.dart';
 import '../../shared/units.dart';
@@ -133,6 +133,12 @@ class _DeliveryPageState extends State<DeliveryPage> {
           context,
         ).showSnackBar(SnackBar(content: Text(exception.message)));
       }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Unable to open PDF: $error')));
+      }
     }
   }
 
@@ -158,20 +164,23 @@ class _DeliveryPageState extends State<DeliveryPage> {
           context,
         ).showSnackBar(SnackBar(content: Text(exception.message)));
       }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Unable to open PDF: $error')));
+      }
     }
   }
 
   Future<void> _downloadDeliveryNote(Map<String, dynamic> record) async {
     final number = record['delivery_number'].toString();
     try {
-      final bytes = await widget.auth.api.getBytes(
-        '/delivery/${Uri.encodeComponent(number)}/pdf',
-      );
-      await FileSaver.instance.saveFile(
-        name: 'delivery-note-${number.replaceAll('/', '-')}',
-        bytes: bytes,
-        fileExtension: 'pdf',
-        mimeType: MimeType.pdf,
+      await openPdfPreview(
+        loadBytes: () => widget.auth.api.getBytes(
+          '/delivery/${Uri.encodeComponent(number)}/pdf',
+        ),
+        filename: 'delivery-note-${number.replaceAll('/', '-')}.pdf',
       );
     } on ApiException catch (exception) {
       if (mounted) {
@@ -303,7 +312,7 @@ class _DeliveryPageState extends State<DeliveryPage> {
                                 if (item['status']?.toString() != 'reversed')
                                   const PopupMenuItem(
                                     value: 'pdf',
-                                    child: Text('Download Delivery Note'),
+                                    child: Text('View Delivery Note PDF'),
                                   ),
                                 if (canConfirm)
                                   const PopupMenuItem(

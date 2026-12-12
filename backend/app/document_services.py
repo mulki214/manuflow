@@ -877,9 +877,13 @@ def _compact_delivery_note_pdf(
 
     page_width, sheet_height = A4
     slip_height = sheet_height / 2
-    # Keep all content well inside continuous-form tractor-feed sprocket zones.
-    margin = 25 * mm
-    content_width = page_width - 2 * margin
+    # Match the supplied Excel print template's effective content inset:
+    # 4 mm page margins plus its blank outer columns (about 4.5 mm left and
+    # 6.5 mm right). This preserves a clear gutter around binder holes while
+    # using substantially more of the printable page than the old 25 mm.
+    margin = 8.5 * mm
+    right_margin = 10.5 * mm
+    content_width = page_width - margin - right_margin
     stream = BytesIO()
     pdf = canvas.Canvas(stream, pagesize=(page_width, sheet_height), pageCompression=1)
     pdf.setTitle(f"{title.title()} {number}")
@@ -946,47 +950,54 @@ def _compact_delivery_note_pdf(
         pdf.translate(0, slip_height if slot_index == 0 else 0)
         pdf.setStrokeColorRGB(0, 0, 0)
         pdf.setFillColorRGB(0, 0, 0)
-        # Dot-matrix output loses thin rules and small regular text. Keep the
-        # content monochrome and vector-based, but use stronger rules and
-        # larger type so it survives continuous-form printing.
+        # Keep rules monochrome and prominent, while using regular-weight
+        # body text like the customer's clear Excel print template.
         pdf.setLineWidth(0.8)
 
         # Plain text information block instead of the old metadata grid.
         pdf.setFont("Helvetica-Bold", 14)
         pdf.drawString(margin, slip_height - 25, safe(title))
         pdf.setFont("Helvetica-Bold", 9)
-        pdf.drawRightString(page_width - margin, slip_height - 22, safe(number))
+        pdf.drawRightString(page_width - right_margin, slip_height - 22, safe(number))
         pdf.setFont("Helvetica-Bold", 8)
         pdf.drawRightString(
-            page_width - margin,
+            page_width - right_margin,
             slip_height - 34,
             f"Page {page_index + 1} of {total_pages} / Sheet {page_index // 2 + 1} of {total_sheets}",
         )
-        pdf.line(margin, slip_height - 42, page_width - margin, slip_height - 42)
+        pdf.line(margin, slip_height - 42, page_width - right_margin, slip_height - 42)
 
         info_top = slip_height - 49
         pair_width = content_width / 2
-        label_width = 82
-        detail_rows = max(4, ceil(len(details) / 2))
+        label_width = 104
+        # Long identity fields need their own row. Keeping these in the
+        # two-column grid made labels such as "Customer / Ship To" collide
+        # with values, and constrained the address to an unreadably narrow
+        # column. Full-width rows also let addresses wrap without truncation.
+        full_width_details = [
+            item for item in details if item[0].strip().lower() in {"address", "customer / ship to"}
+        ]
+        paired_details = [item for item in details if item not in full_width_details]
+        detail_rows = max(3 if full_width_details else 4, ceil(len(paired_details) / 2))
         row_heights: list[float] = []
         for row_index in range(detail_rows):
             max_value_lines = 1
             for pair_index in range(2):
                 item_index = row_index * 2 + pair_index
-                if item_index < len(details):
+                if item_index < len(paired_details):
                     max_value_lines = max(
                         max_value_lines,
                         len(
                             wrap(
-                                details[item_index][1],
+                                paired_details[item_index][1],
                                 pair_width - label_width - 5,
-                                "Helvetica-Bold",
-                                8,
+                                "Helvetica",
+                                9,
                                 max_lines=2,
                             )
                         ),
                     )
-            row_heights.append(max(23, 5 + max_value_lines * 9.5))
+            row_heights.append(max(20, 2 + max_value_lines * 10))
         row_tops: list[float] = []
         running_top = info_top
         for row_height in row_heights:
@@ -996,79 +1007,132 @@ def _compact_delivery_note_pdf(
             y_top = row_tops[row_index]
             for pair_index in range(2):
                 item_index = row_index * 2 + pair_index
-                if item_index >= len(details):
+                if item_index >= len(paired_details):
                     continue
-                label_text, value = details[item_index]
+                label_text, value = paired_details[item_index]
                 x = margin + pair_index * pair_width
-                pdf.setFont("Helvetica-Bold", 8)
+                pdf.setFont("Helvetica-Bold", 9)
                 pdf.drawString(x, y_top - 8, safe(label_text).upper() + ":")
                 draw_wrapped(
                     value,
                     x + label_width,
                     y_top,
                     pair_width - label_width - 5,
-                    font="Helvetica-Bold",
-                    size=8,
+                    font="Helvetica",
+                    size=9,
                     max_lines=2,
                 )
 
+        for label_text, value in full_width_details:
+            # Full-width metadata is never shortened: grow each row to fit all
+            # wrapped lines while preserving a fixed label/value boundary.
+            value_text = safe(value)
+            value_width = content_width - label_width - 5
+            value_lines = wrap(
+                value_text,
+                value_width,
+                "Helvetica",
+                9,
+                max_lines=max(1, len(value_text)),
+            )
+            row_top = running_top
+            pdf.setFont("Helvetica-Bold", 9)
+            pdf.drawString(margin, row_top - 8, safe(label_text).upper() + ":")
+            draw_wrapped(
+                value,
+                margin + label_width,
+                row_top,
+                value_width,
+                font="Helvetica",
+                size=9,
+                max_lines=max(1, len(value_text)),
+            )
+            running_top -= max(20, 2 + len(value_lines) * 10)
+
         table_top = running_top - 3
         header_height = 18
-        row_height = 20
-        columns = [18, content_width - 196, 92, 86]
+        # Give lot/segment a little more room, taken from product description.
+        # Split quantity and unit; keep 36pt for a five-character unit such as
+        # "grams" and allocate the remaining former quantity width to qty.
+        columns = [24, content_width - 212, 102, 50, 36]
         # Dot-matrix-friendly: white background, black rules, no colored fills.
         x_positions = [margin]
         for width in columns:
             x_positions.append(x_positions[-1] + width)
-        pdf.setFont("Helvetica-Bold", 8.5)
-        headers = ["NO.", "PRODUCT / DESCRIPTION", "LOT / SEGMENT", "QTY / UNIT"]
+        table_font_size = 10
+        headers = ["NO.", "PRODUCT / DESCRIPTION", "LOT / SEGMENT", "QTY", "UNIT"]
         pdf.rect(margin, table_top - header_height, content_width, header_height)
         for column_index, heading in enumerate(headers):
-            draw_wrapped(
-                heading,
-                x_positions[column_index] + 3,
-                table_top - 3,
-                columns[column_index] - 6,
-                font="Helvetica-Bold",
-                size=8.5,
-                max_lines=1,
-            )
+            pdf.setFont("Helvetica", 10)
+            header_text_y = table_top - header_height / 2 - 3
+            pdf.drawString(x_positions[column_index] + 3, header_text_y, heading)
         y = table_top - header_height
         for line_index in range(8):
-            pdf.rect(margin, y - row_height, content_width, row_height)
+            row_height = 16
+            text_values: list[str] | None = None
             if line_index < len(page_lines):
                 item = page_lines[line_index]
+                quantity_text = str(item.get("quantity", "-") or "-")
+                quantity_parts = quantity_text.rsplit(maxsplit=1)
                 text_values = [
                     str(page_index * 8 + line_index + 1),
                     item.get("product", "-"),
                     item.get("lot", "-"),
-                    item.get("quantity", "-"),
+                    quantity_parts[0] if len(quantity_parts) > 1 else quantity_text,
+                    quantity_parts[1].upper() if len(quantity_parts) > 1 else "-",
                 ]
+                wrapped_cell_lines = max(
+                    len(
+                        wrap(
+                            value,
+                            columns[column_index] - 6,
+                            "Helvetica",
+                            table_font_size,
+                            max_lines=2,
+                        )
+                    )
+                    for column_index, value in enumerate(text_values)
+                )
+                # Reserve enough vertical space for up to two wrapped lines;
+                # single-line and empty rows stay compact to protect the
+                # notes/signature area on a half-A4 slip.
+                row_height = 21 if wrapped_cell_lines > 1 else 17
+            pdf.rect(margin, y - row_height, content_width, row_height)
+            if text_values:
                 for column_index, value in enumerate(text_values):
-                    draw_wrapped(
+                    cell_lines = wrap(
                         value,
-                        x_positions[column_index] + 3,
-                        y - 2,
                         columns[column_index] - 6,
-                        font="Helvetica-Bold",
-                        size=8.5,
+                        "Helvetica",
+                        table_font_size,
                         max_lines=2,
                     )
+                    line_height = table_font_size + 1
+                    text_block_height = len(cell_lines) * line_height
+                    row_center = y - row_height / 2
+                    first_baseline = row_center + text_block_height / 2 - table_font_size * 0.8
+                    pdf.setFont("Helvetica", table_font_size)
+                    for text_index, cell_line in enumerate(cell_lines):
+                        pdf.drawString(
+                            x_positions[column_index] + 3,
+                            first_baseline - text_index * line_height,
+                            cell_line,
+                        )
             y -= row_height
         for x in x_positions[1:-1]:
             pdf.line(x, table_top, x, y)
 
         if notes:
-            pdf.setFont("Helvetica-Bold", 8)
+            pdf.setFont("Helvetica-Bold", 9)
             pdf.drawString(margin, y - 10, "NOTES:")
-            draw_wrapped(notes, margin + 42, y - 4, content_width - 46, font="Helvetica-Bold", size=8, max_lines=1)
+            draw_wrapped(notes, margin + 48, y - 1, content_width - 52, font="Helvetica", size=9, max_lines=1)
 
-        signature_top = 74
+        signature_top = 66
         signature_width = content_width / len(signatures)
         for index, (heading, signer) in enumerate(signatures):
             x = margin + index * signature_width
             pdf.rect(x, 20, signature_width, signature_top - 20)
-            pdf.setFont("Helvetica-Bold", 8)
+            pdf.setFont("Helvetica-Bold", 9)
             pdf.drawCentredString(x + signature_width / 2, signature_top - 11, safe(heading).upper())
             if creator_qr_payload and heading.lower() == "dispatched by":
                 import qrcode
@@ -1087,7 +1151,7 @@ def _compact_delivery_note_pdf(
                     mask="auto",
                 )
             else:
-                pdf.setFont("Helvetica-Bold", 8)
+                pdf.setFont("Helvetica", 9)
                 pdf.drawCentredString(x + signature_width / 2, 26, safe(signer))
         pdf.restoreState()
 
@@ -1101,7 +1165,7 @@ def _compact_delivery_note_pdf(
             pdf.setStrokeColorRGB(0.45, 0.45, 0.45)
             pdf.setDash(1, 2)
             pdf.setLineWidth(0.5)
-            pdf.line(margin, slip_height, page_width - margin, slip_height)
+            pdf.line(margin, slip_height, page_width - right_margin, slip_height)
             pdf.restoreState()
             draw_slip(page_index, second_slip, slot_index=1)
             page_index += 1

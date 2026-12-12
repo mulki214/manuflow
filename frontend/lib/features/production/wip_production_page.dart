@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:file_saver/file_saver.dart';
 
 import '../../core/api_client.dart';
 import '../../shared/app_sidebar.dart';
 import '../../shared/crud_widgets.dart';
 import '../../shared/mobile_product_scanner.dart';
 import '../../shared/modal_widgets.dart';
+import '../../shared/pdf_preview.dart';
 import '../../shared/module_navigation.dart';
 import '../../shared/searchable_select_field.dart';
 import '../../shared/units.dart';
@@ -269,6 +269,12 @@ class _WipProductionPageState extends State<WipProductionPage> {
           context,
         ).showSnackBar(SnackBar(content: Text(exception.message)));
       }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Unable to open PDF: $error')));
+      }
     }
   }
 
@@ -276,20 +282,23 @@ class _WipProductionPageState extends State<WipProductionPage> {
     InterPlantWipTransferModel transfer,
   ) async {
     try {
-      final bytes = await widget.auth.api.getBytes(
-        '/production/inter-plant-transfers/${transfer.id}/pdf',
-      );
-      await FileSaver.instance.saveFile(
-        name: 'inter-plant-delivery-note-${transfer.number}',
-        bytes: bytes,
-        fileExtension: 'pdf',
-        mimeType: MimeType.pdf,
+      await openPdfPreview(
+        loadBytes: () => widget.auth.api.getBytes(
+          '/production/inter-plant-transfers/${transfer.id}/pdf',
+        ),
+        filename: 'inter-plant-delivery-note-${transfer.number}.pdf',
       );
     } on ApiException catch (exception) {
       if (mounted) {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text(exception.message)));
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Unable to open PDF: $error')));
       }
     }
   }

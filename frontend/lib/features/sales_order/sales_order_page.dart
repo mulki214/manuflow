@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:file_saver/file_saver.dart';
 
 import '../../core/api_client.dart';
 import '../../shared/app_sidebar.dart';
 import '../../shared/crud_widgets.dart';
 import '../../shared/module_navigation.dart';
 import '../../shared/modal_widgets.dart';
+import '../../shared/pdf_preview.dart';
 import '../../shared/product_qr_label_dialog.dart';
 import '../../shared/units.dart';
 import '../auth/auth_controller.dart';
@@ -151,22 +151,24 @@ class _SalesOrderPageState extends State<SalesOrderPage> {
       _message('Sales Order deleted.');
     } on ApiException catch (exception) {
       _message(exception.message);
+    } catch (error) {
+      _message('Unable to open PDF: $error');
     }
   }
 
   Future<void> _downloadPdf(SalesOrderModel order) async {
     try {
-      final bytes = await widget.auth.api.getBytes(
-        '/sales-orders/${Uri.encodeComponent(order.salesOrderNumber)}/pdf',
-      );
-      await FileSaver.instance.saveFile(
-        name: 'sales-order-${order.salesOrderNumber.replaceAll('/', '-')}',
-        bytes: bytes,
-        fileExtension: 'pdf',
-        mimeType: MimeType.pdf,
+      await openPdfPreview(
+        loadBytes: () => widget.auth.api.getBytes(
+          '/sales-orders/${Uri.encodeComponent(order.salesOrderNumber)}/pdf',
+        ),
+        filename:
+            'sales-order-${order.salesOrderNumber.replaceAll('/', '-')}.pdf',
       );
     } on ApiException catch (exception) {
       _message(exception.message);
+    } catch (error) {
+      _message('Unable to open PDF: $error');
     }
   }
 
@@ -1046,7 +1048,7 @@ class _SalesOrderPageState extends State<SalesOrderPage> {
           OutlinedButton.icon(
             onPressed: () => _downloadPdf(order),
             icon: const Icon(Icons.picture_as_pdf_outlined),
-            label: const Text('Download PDF'),
+            label: const Text('View PDF'),
           ),
           if (order.canEdit)
             OutlinedButton.icon(

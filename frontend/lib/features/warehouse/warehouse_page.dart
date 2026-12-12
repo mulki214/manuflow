@@ -1,4 +1,3 @@
-import 'package:file_saver/file_saver.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/api_client.dart';
@@ -6,6 +5,7 @@ import '../../shared/app_sidebar.dart';
 import '../../shared/crud_widgets.dart';
 import '../../shared/module_navigation.dart';
 import '../../shared/mobile_product_scanner.dart';
+import '../../shared/pdf_preview.dart';
 import '../../shared/modal_widgets.dart';
 import '../../shared/units.dart';
 import '../auth/auth_controller.dart';
@@ -173,18 +173,17 @@ class _WarehousePageState extends State<WarehousePage> {
 
   Future<void> _downloadSubcontractDispatchNote(String dispatchNumber) async {
     try {
-      final bytes = await widget.auth.api.getBytes(
-        '/purchasing/subcontract-dispatches/${Uri.encodeComponent(dispatchNumber)}/pdf',
-      );
-      await FileSaver.instance.saveFile(
-        name:
-            'subcontract-delivery-note-${dispatchNumber.replaceAll('/', '-')}',
-        bytes: bytes,
-        fileExtension: 'pdf',
-        mimeType: MimeType.pdf,
+      await openPdfPreview(
+        loadBytes: () => widget.auth.api.getBytes(
+          '/purchasing/subcontract-dispatches/${Uri.encodeComponent(dispatchNumber)}/pdf',
+        ),
+        filename:
+            'subcontract-delivery-note-${dispatchNumber.replaceAll('/', '-')}.pdf',
       );
     } on ApiException catch (exception) {
       _message(exception.message);
+    } catch (error) {
+      _message('Unable to open PDF: $error');
     }
   }
 
@@ -676,7 +675,7 @@ class _WarehousePageState extends State<WarehousePage> {
                 ),
                 isThreeLine: true,
                 trailing: IconButton(
-                  tooltip: 'Print Delivery Note PDF',
+                  tooltip: 'View Delivery Note PDF',
                   onPressed: () => _downloadSubcontractDispatchNote(number),
                   icon: const Icon(Icons.picture_as_pdf_outlined),
                 ),
