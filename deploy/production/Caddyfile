@@ -17,3 +17,18 @@ ap.103.93.134.27.nip.io {
   encode zstd gzip
   reverse_proxy production-api:8000
 }
+
+# Knockout Club shares this proxy and the manuflow_proxy Docker network.
+koc.103.93.134.27.nip.io {
+  encode zstd gzip
+  reverse_proxy knockoutclub-web:3001
+}
+
+knockoutclub.id {
+  encode zstd gzip
+  reverse_proxy knockoutclub-web:3001
+}
+
+www.knockoutclub.id {
+  redir https://knockoutclub.id{uri} permanent
+}
