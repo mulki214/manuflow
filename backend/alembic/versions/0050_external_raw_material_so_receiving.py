@@ -1,6 +1,6 @@
 """Create direct Receiving allocations for external raw-material SO lines.
 
-Revision ID: 0050_external_raw_material_so_receiving
+Revision ID: 0050_so_raw_recv
 Revises: 0049_courier_dept
 """
 
@@ -8,7 +8,7 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0050_external_raw_material_so_receiving"
+revision: str = "0050_so_raw_recv"
 down_revision: str | None = "0049_courier_dept"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
