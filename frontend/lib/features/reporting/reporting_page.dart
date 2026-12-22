@@ -38,6 +38,7 @@ class _ReportingPageState extends State<ReportingPage> {
     'product-stock': 'Product Stock Summary',
     'purchase-order': 'Purchase Order Outstanding',
     'sales-order-fulfillment': 'Sales Order Fulfillment',
+    'delivered-delivery': 'Delivered Delivery Notes',
     'production': 'Production',
     'quality': 'Quality Control',
     'machine': 'Machine Performance',
@@ -125,9 +126,16 @@ class _ReportingPageState extends State<ReportingPage> {
   }
 
   String _label(String key) => switch (key) {
+    'delivery_date' => 'Tanggal Delivery',
+    'customer_name' => 'Customer Name',
+    'customer_po_no' => 'Customer PO No',
+    'product_description' => 'Produk / Description',
+    'lot_no' => 'No Lot',
+    'qty_delivery' => 'Qty Delivery',
+    'no_mobil' => 'No Mobil',
+    'driver' => 'Driver',
     'product' || 'product_code' => 'Product Code',
     'product_name' => 'Product Name',
-    'product_description' => 'Product Description',
     'record_type' => 'Record Type',
     'lot_number' => 'Lot Number',
     'lot_segment_code' => 'Lot / Segment',

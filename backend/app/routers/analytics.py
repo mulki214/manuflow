@@ -9,10 +9,12 @@ from sqlalchemy.orm import aliased
 
 from app.database import get_db
 from app.dependencies import get_current_user
-from app.document_services import excel_bytes
+from app.document_services import excel_bytes, format_document_quantity
 from app.models import (
     Corporation,
     Delivery,
+    DeliveryLine,
+    DeliveryStatus,
     FinishGoodReceipt,
     InterPlantWipTransfer,
     InterPlantWipTransferStatus,
@@ -37,6 +39,37 @@ from app.production_services import effective_target_cycle_time
 
 dashboard_router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
 reporting_router = APIRouter(prefix="/reporting", tags=["Reporting"])
+
+
+def delivered_delivery_report_row(
+    *,
+    delivery_date: date,
+    customer_name: str,
+    customer_po_no: str | None,
+    product_code: str,
+    part_no: str,
+    part_name: str,
+    description: str,
+    lot_no: str,
+    quantity: Decimal,
+    unit: str,
+    vehicle_number: str | None,
+    driver_name: str | None,
+) -> dict:
+    product_description = " — ".join(
+        value.strip() for value in (product_code, part_no, part_name, description) if value and value.strip()
+    )
+    qty = f"{format_document_quantity(quantity, unit)} {unit}".strip()
+    return {
+        "delivery_date": delivery_date,
+        "customer_name": customer_name,
+        "customer_po_no": customer_po_no or "-",
+        "product_description": product_description,
+        "lot_no": lot_no,
+        "qty_delivery": qty,
+        "no_mobil": vehicle_number or "-",
+        "driver": driver_name or "-",
+    }
 
 
 def stock_report_rows(rows) -> list[dict]:
@@ -533,6 +566,56 @@ async def _operational_report(
     date_from: date | None,
     date_to: date | None,
 ) -> list[dict]:
+    if report_type == "delivered-delivery":
+        filters = [Delivery.status.in_([DeliveryStatus.delivered, DeliveryStatus.posted])]
+        if date_from:
+            filters.append(Delivery.delivery_date >= date_from)
+        if date_to:
+            filters.append(Delivery.delivery_date <= date_to)
+        effective_product_code = func.coalesce(DeliveryLine.product_code, Delivery.product_code)
+        effective_lot_number = func.coalesce(DeliveryLine.lot_number, Delivery.lot_number)
+        effective_quantity = func.coalesce(DeliveryLine.quantity, Delivery.quantity)
+        effective_unit = func.coalesce(DeliveryLine.unit, Delivery.unit)
+        records = (
+            await db.execute(
+                select(
+                    Delivery.delivery_date,
+                    Delivery.customer_name,
+                    SalesOrder.customer_po_number,
+                    effective_product_code,
+                    Product.part_no,
+                    Product.part_name,
+                    Product.description,
+                    effective_lot_number,
+                    effective_quantity,
+                    effective_unit,
+                    Delivery.vehicle_number,
+                    Delivery.driver_name,
+                )
+                .join(SalesOrder, SalesOrder.sales_order_number == Delivery.sales_order_number)
+                .outerjoin(DeliveryLine, DeliveryLine.delivery_number == Delivery.delivery_number)
+                .join(Product, Product.code == effective_product_code)
+                .where(*filters)
+                .order_by(Delivery.delivery_date.desc(), Delivery.delivery_number, DeliveryLine.id)
+            )
+        ).all()
+        return [
+            delivered_delivery_report_row(
+                delivery_date=row[0],
+                customer_name=row[1],
+                customer_po_no=row[2],
+                product_code=row[3],
+                part_no=row[4],
+                part_name=row[5],
+                description=row[6],
+                lot_no=row[7],
+                quantity=row[8],
+                unit=row[9],
+                vehicle_number=row[10],
+                driver_name=row[11],
+            )
+            for row in records
+        ]
     if report_type == "product-stock":
         return await product_stock_report(db)
     if report_type in {"production", "machine", "operator"}:
@@ -696,9 +779,38 @@ async def export_operational_report(
     _=Depends(get_current_user),
 ) -> StreamingResponse:
     records = await operational_report(report_type, date_from, date_to, db, _)
-    headers = list(records[0].keys()) if records else ["message"]
+    headers = (
+        [
+            "delivery_date",
+            "customer_name",
+            "customer_po_no",
+            "product_description",
+            "lot_no",
+            "qty_delivery",
+            "no_mobil",
+            "driver",
+        ]
+        if report_type == "delivered-delivery"
+        else list(records[0].keys())
+        if records
+        else ["message"]
+    )
     rows = [[row.get(header) for header in headers] for row in records] if records else [["No records"]]
-    content = excel_bytes(report_type.replace("-", " ").title(), [h.replace("_", " ").title() for h in headers], rows)
+    excel_headers = (
+        [
+            "Tanggal Delivery",
+            "Customer Name",
+            "Customer PO No",
+            "Produk / Description",
+            "No Lot",
+            "Qty Delivery",
+            "No Mobil",
+            "Driver",
+        ]
+        if report_type == "delivered-delivery"
+        else [h.replace("_", " ").title() for h in headers]
+    )
+    content = excel_bytes(report_type.replace("-", " ").title(), excel_headers, rows)
     return StreamingResponse(
         iter([content]),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

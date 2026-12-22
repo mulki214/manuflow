@@ -1,6 +1,64 @@
+from datetime import date
 from decimal import Decimal
 
-from app.routers.analytics import product_stock_report_rows, stock_report_rows, wip_tracking_row
+from app.routers.analytics import (
+    delivered_delivery_report_row,
+    product_stock_report_rows,
+    stock_report_rows,
+    wip_tracking_row,
+)
+
+
+def test_delivered_delivery_report_row_has_requested_columns_and_unit_aware_quantity() -> None:
+    record = delivered_delivery_report_row(
+        delivery_date=date(2026, 12, 18),
+        customer_name="PT Sample",
+        customer_po_no="CPO-001",
+        product_code="P-01",
+        part_no="PN-01",
+        part_name="Bracket",
+        description="Steel bracket",
+        lot_no="LOT-001",
+        quantity=Decimal("12"),
+        unit="pcs",
+        vehicle_number="B 1234 CD",
+        driver_name="Driver Sample",
+    )
+
+    assert list(record) == [
+        "delivery_date",
+        "customer_name",
+        "customer_po_no",
+        "product_description",
+        "lot_no",
+        "qty_delivery",
+        "no_mobil",
+        "driver",
+    ]
+    assert record["product_description"] == "P-01 — PN-01 — Bracket — Steel bracket"
+    assert record["qty_delivery"] == "12 pcs"
+
+
+def test_delivered_delivery_report_row_handles_missing_customer_po_and_vehicle() -> None:
+    record = delivered_delivery_report_row(
+        delivery_date=date(2026, 12, 18),
+        customer_name="PT Sample",
+        customer_po_no=None,
+        product_code="P-01",
+        part_no="",
+        part_name="Bracket",
+        description="",
+        lot_no="LOT-001",
+        quantity=Decimal("1.250"),
+        unit="kg",
+        vehicle_number=None,
+        driver_name=None,
+    )
+
+    assert record["customer_po_no"] == "-"
+    assert record["no_mobil"] == "-"
+    assert record["driver"] == "-"
+    assert record["qty_delivery"] == "1.25 kg"
 
 
 def test_stock_report_rows_include_names_and_descriptions_for_code_references() -> None:
