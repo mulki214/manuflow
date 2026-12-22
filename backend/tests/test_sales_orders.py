@@ -19,6 +19,7 @@ from app.sales_order_services import (
     expand_bom_leaf_requirements,
     format_sales_order_number,
     sales_order_deletion_allowed,
+    sales_order_receiving_requirements,
 )
 from app.schemas import SalesOrderCreate
 
@@ -196,10 +197,58 @@ def test_multilevel_bom_allocates_only_leaf_raw_materials() -> None:
         bom("WIP-OP2", "WIP-OP1", "3"),
         bom("WIP-OP1", "RM-ALPHA", "2", "kg"),
     ]
-
     assert expand_bom_leaf_requirements("FG-ABC", Decimal("10"), rows) == [
         ("RM-ALPHA", Decimal("60"), "kg")
     ]
+
+
+def test_external_raw_material_without_bom_is_directly_receivable_from_so() -> None:
+    assert sales_order_receiving_requirements(
+        "B002",
+        Decimal("12000"),
+        "pcs",
+        "raw_material",
+        "external_supplier",
+        [],
+    ) == [("B002", Decimal("12000"), "pcs")]
+
+
+def test_raw_material_with_bom_keeps_leaf_material_allocation() -> None:
+    rows = [bom("B002", "RM-STEEL", "2", "kg")]
+
+    assert sales_order_receiving_requirements(
+        "B002",
+        Decimal("12000"),
+        "pcs",
+        "raw_material",
+        "external_supplier",
+        rows,
+        bom_outputs={"B002": (Decimal("1"), "pcs")},
+    ) == [("RM-STEEL", Decimal("24000"), "kg")]
+
+
+def test_internal_raw_material_without_bom_does_not_create_receiving_demand() -> None:
+    assert sales_order_receiving_requirements(
+        "B002",
+        Decimal("12000"),
+        "pcs",
+        "raw_material",
+        "manufactured_internally",
+        [],
+    ) == []
+
+
+def test_multi_stage_so_receives_the_so_product_not_bom_leaves() -> None:
+    rows = [bom("B002", "RM-STEEL", "2", "kg")]
+
+    assert sales_order_receiving_requirements(
+        "B002",
+        Decimal("12"),
+        "pcs",
+        "multi_stage_manufactured",
+        "external_supplier",
+        rows,
+    ) == [("B002", Decimal("12"), "pcs")]
 
 
 def test_bom_batch_yield_converts_discrete_input_to_output_units() -> None:

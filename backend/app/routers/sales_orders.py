@@ -26,7 +26,6 @@ from app.models import (
     InvoiceItem,
     OrderRevision,
     Product,
-    ProductCategory,
     PurchaseOrder,
     PurchaseOrderItem,
     PurchaseRequest,
@@ -54,9 +53,9 @@ from app.sales_order_services import (
     calculate_sales_line_amount,
     calculate_sales_total,
     ensure_sales_waiting_review,
-    expand_bom_leaf_requirements,
     generate_sales_order_number,
     sales_order_deletion_allowed,
+    sales_order_receiving_requirements,
 )
 from app.schemas import (
     OrderRevisionResponse,
@@ -416,21 +415,18 @@ async def apply_order_data(
     }
     for item in new_items:
         product = products_by_code[item.product_code]
-        if product.category == ProductCategory.multi_stage_manufactured:
-            # In a customer-supplied, multi-stage process the customer sends
-            # the SO product itself. It must not be expanded into BOM leaves.
-            requirements = [(item.product_code, item.quantity_grams, item.unit)]
-        else:
-            try:
-                requirements = expand_bom_leaf_requirements(
-                    item.product_code,
-                    item.quantity_grams,
-                    bom_rows,
-                    output_unit=item.unit,
-                    bom_outputs=bom_outputs,
-                )
-            except ValueError as exc:
-                raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        try:
+            requirements = sales_order_receiving_requirements(
+                item.product_code,
+                item.quantity_grams,
+                item.unit,
+                product.category.value,
+                product.supply_source.value,
+                bom_rows,
+                bom_outputs=bom_outputs,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
         existing_allocations = {
             allocation.material_product_code: allocation
             for allocation in (

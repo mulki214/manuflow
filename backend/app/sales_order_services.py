@@ -78,6 +78,37 @@ def expand_bom_leaf_requirements(
     ]
 
 
+def sales_order_receiving_requirements(
+    product_code: str,
+    ordered_quantity: Decimal,
+    unit: str,
+    category: str,
+    supply_source: str,
+    bom_rows: Iterable[BomLine],
+    *,
+    bom_outputs: BomOutputs | None = None,
+) -> list[tuple[str, Decimal, str]]:
+    """Resolve the externally receivable materials for one SO line.
+
+    Customer-supplied multi-stage products and external raw materials without
+    an active BOM are received as the SO product itself. Other products keep
+    the existing recursive BOM-leaf behavior.
+    """
+    rows = list(bom_rows)
+    has_active_bom = any(row.finished_product_code == product_code for row in rows)
+    if category == "multi_stage_manufactured" or (
+        category == "raw_material" and supply_source == "external_supplier" and not has_active_bom
+    ):
+        return [(product_code, ordered_quantity, unit)]
+    return expand_bom_leaf_requirements(
+        product_code,
+        ordered_quantity,
+        rows,
+        output_unit=unit,
+        bom_outputs=bom_outputs,
+    )
+
+
 def bom_would_create_cycle(
     output_product_code: str, material_product_codes: Iterable[str], bom_rows: Iterable[BomLine]
 ) -> bool:
