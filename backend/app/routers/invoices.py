@@ -497,13 +497,18 @@ async def get_invoice_detail(
 @router.get("/{invoice_number}/pdf")
 async def download_invoice_pdf(
     invoice_number: str,
+    authorized_signature_name: str | None = Query(default=None, max_length=150),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> Response:
     await current_access(db, current_user)
     invoice = invoice_response(await get_invoice(db, invoice_number))
     sales_order = await db.get(SalesOrder, invoice.sales_order_number)
-    content = invoice_pdf_bytes(invoice, customer_po_number=sales_order.customer_po_number if sales_order else None)
+    content = invoice_pdf_bytes(
+        invoice,
+        customer_po_number=sales_order.customer_po_number if sales_order else None,
+        authorized_signature_name=(authorized_signature_name or "").strip(),
+    )
     safe_number = invoice.invoice_number.replace("/", "-")
     return Response(
         content=content,

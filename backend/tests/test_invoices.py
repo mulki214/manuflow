@@ -132,6 +132,10 @@ def test_invoice_pdf_uses_shared_pdf_document_layout() -> None:
         created_by_name="Sales User",
         created_at=datetime(2026, 11, 2, 10, 30),
     )
-    pdf = invoice_pdf_bytes(invoice, customer_po_number="CPO-2026-001")
+    pdf = invoice_pdf_bytes(
+        invoice,
+        customer_po_number="CPO-2026-001",
+        authorized_signature_name="Authorized Person",
+    )
     assert pdf.startswith(b"%PDF")
     assert len(pdf) > 1000

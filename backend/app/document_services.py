@@ -401,7 +401,12 @@ def quotation_pdf_bytes(quotation: Any) -> bytes:
     return stream.getvalue()
 
 
-def invoice_pdf_bytes(invoice: Any, *, customer_po_number: str | None = None) -> bytes:
+def invoice_pdf_bytes(
+    invoice: Any,
+    *,
+    customer_po_number: str | None = None,
+    authorized_signature_name: str | None = None,
+) -> bytes:
     """Render a tax invoice using the existing PO/quotation document theme."""
     from reportlab.lib import colors
     from reportlab.lib.enums import TA_CENTER, TA_RIGHT
@@ -542,11 +547,11 @@ def invoice_pdf_bytes(invoice: Any, *, customer_po_number: str | None = None) ->
             Spacer(1, 12 * mm),
             Table(
                 [
-                    [Paragraph("<b>Customer</b>", center), Paragraph("<b>Authorized Signature</b>", center)],
-                    [Spacer(1, 27 * mm), Spacer(1, 27 * mm)],
-                    [Paragraph("Customer Signature", center), Paragraph("Authorized Signature", center)],
+                    [Paragraph("<b>Authorized Signature</b>", center)],
+                    [Spacer(1, 27 * mm)],
+                    [Paragraph(escape((authorized_signature_name or "").strip()), center)],
                 ],
-                colWidths=[78 * mm, 78 * mm],
+                colWidths=[156 * mm],
                 hAlign="CENTER",
                 style=[("ALIGN", (0, 0), (-1, -1), "CENTER"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")],
             ),

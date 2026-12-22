@@ -54,10 +54,74 @@ class _InvoicePageState extends State<InvoicePage> {
 
   Future<void> _download(Map<String, dynamic> invoice) async {
     final number = invoice['invoice_number'].toString();
+    final signer = TextEditingController(
+      text: invoice['created_by_name']?.toString() ?? '',
+    );
+    String? validationError;
+    final authorizedName = await showDialog<String>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Authorized Signature'),
+          content: SizedBox(
+            width: 420,
+            child: TextField(
+              controller: signer,
+              autofocus: true,
+              textCapitalization: TextCapitalization.words,
+              textInputAction: TextInputAction.done,
+              decoration: InputDecoration(
+                labelText: 'Authorized person name *',
+                errorText: validationError,
+              ),
+              onChanged: (_) {
+                if (validationError != null) {
+                  setDialogState(() => validationError = null);
+                }
+              },
+              onSubmitted: (_) {
+                final value = signer.text.trim();
+                if (value.isEmpty) {
+                  setDialogState(
+                    () => validationError = 'Enter the authorized person name.',
+                  );
+                } else {
+                  Navigator.pop(context, value);
+                }
+              },
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final value = signer.text.trim();
+                if (value.isEmpty) {
+                  setDialogState(
+                    () => validationError = 'Enter the authorized person name.',
+                  );
+                } else {
+                  Navigator.pop(context, value);
+                }
+              },
+              child: const Text('Open PDF'),
+            ),
+          ],
+        ),
+      ),
+    );
+    signer.dispose();
+    if (authorizedName == null || !mounted) return;
     try {
+      final query = Uri(
+        queryParameters: {'authorized_signature_name': authorizedName},
+      ).query;
       await openPdfPreview(
         loadBytes: () => widget.auth.api.getBytes(
-          '/invoices/${Uri.encodeComponent(number)}/pdf',
+          '/invoices/${Uri.encodeComponent(number)}/pdf?$query',
         ),
         filename: 'invoice-$number.pdf',
       );
